@@ -83,6 +83,18 @@
       "Negocio/Actividad productiva"
     ];
 
+    const DISTRIBUCION_COLORES = {
+      "Vivienda": "#10b981",                   // emerald-500
+      "Alimentación": "#38bdf8",               // sky-400
+      "Servicios y transporte": "#f59e0b",     // amber-500
+      "Salud y seguros": "#f43f5e",            // rose-500
+      "Entretenimiento y ocio": "#a855f7",     // purple-500
+      "Cuidado personal y compras": "#ec4899", // pink-500
+      "Ahorro e inversión": "#14b8a6",         // teal-500
+      "Pago de deudas": "#f97316",             // orange-500
+      "Negocio/Actividad productiva": "#6366f1"// indigo-500
+    };
+
     const DISTRIBUCION_METAS_DEFAULT = {
       "Vivienda": 50,
       "Alimentación": 20,
@@ -95,8 +107,95 @@
       "Negocio/Actividad productiva": 0
     };
 
+    // Componente Gráfica Circular (Donut SVG)
+    function GraficaCircularGastos({ datos }) {
+      const itemsActivos = datos.filter(d => d.montoReal > 0);
+      const total = itemsActivos.reduce((acc, d) => acc + d.montoReal, 0);
+
+      if (total <= 0) {
+        return (
+          <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 text-center">
+            <h3 class="text-xs font-bold text-emerald-400 uppercase tracking-wider mb-2">Distribución Visual de la Semana</h3>
+            <p class="text-xs text-slate-500 py-4">Sin datos suficientes para graficar esta semana.</p>
+          </div>
+        );
+      }
+
+      const radius = 54;
+      const circumference = 2 * Math.PI * radius;
+      let acumuladoPorcentaje = 0;
+
+      return (
+        <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
+          <h3 class="text-xs font-bold text-emerald-400 uppercase tracking-wider">Distribución Visual de la Semana</h3>
+          
+          <div class="flex flex-col sm:flex-row items-center justify-around gap-4 py-1">
+            {/* SVG Donut */}
+            <div class="relative w-36 h-36 flex items-center justify-center shrink-0">
+              <svg class="w-full h-full -rotate-90" viewBox="0 0 140 140">
+                <circle
+                  cx="70"
+                  cy="70"
+                  r={radius}
+                  fill="transparent"
+                  stroke="#1e293b"
+                  strokeWidth="18"
+                />
+                {itemsActivos.map((item, idx) => {
+                  const pct = item.montoReal / total;
+                  const strokeDasharray = `${pct * circumference} ${circumference}`;
+                  const strokeDashoffset = -acumuladoPorcentaje * circumference;
+                  acumuladoPorcentaje += pct;
+                  const color = DISTRIBUCION_COLORES[item.distribucion] || "#94a3b8";
+
+                  return (
+                    <circle
+                      key={idx}
+                      cx="70"
+                      cy="70"
+                      r={radius}
+                      fill="transparent"
+                      stroke={color}
+                      strokeWidth="18"
+                      strokeDasharray={strokeDasharray}
+                      strokeDashoffset={strokeDashoffset}
+                      class="transition-all duration-500"
+                    />
+                  );
+                })}
+              </svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                <span class="text-[10px] text-slate-400">Base Semana</span>
+                <span class="text-xs font-extrabold text-white">${total.toLocaleString('es-MX', { maximumFractionDigits: 0 })}</span>
+              </div>
+            </div>
+
+            {/* Leyenda */}
+            <div class="w-full space-y-1.5">
+              {itemsActivos.map((item, idx) => {
+                const color = DISTRIBUCION_COLORES[item.distribucion] || "#94a3b8";
+                const pctVisual = ((item.montoReal / total) * 100).toFixed(1);
+                return (
+                  <div key={idx} class="flex items-center justify-between text-[11px]">
+                    <div class="flex items-center space-x-2 truncate pr-2">
+                      <span class="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }}></span>
+                      <span class="text-slate-300 truncate">{item.distribucion}</span>
+                    </div>
+                    <div class="shrink-0 font-bold text-slate-200">
+                      {pctVisual}%
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     function App() {
-      const [activeTab, setActiveTab] = useState('resumen');
+      // INICIO EN PESTAÑA 'semanal'
+      const [activeTab, setActiveTab] = useState('semanal');
 
       const [ingresoBaseSemanal, setIngresoBaseSemanal] = useState(() => {
         const saved = localStorage.getItem('finanzas_ingreso_base_semanal');
@@ -406,7 +505,7 @@
               if (data.distribucionMetas) setDistribucionMetas(data.distribucionMetas);
               if (data.ultimaCapitalizacion) setUltimaCapitalizacion(data.ultimaCapitalizacion);
               alert('¡Datos importados con éxito!');
-              setActiveTab('resumen');
+              setActiveTab('semanal');
             } else {
               alert('El archivo no tiene el formato de respaldo correcto.');
             }
@@ -461,6 +560,24 @@
 
       const totalGastoSemanal = egresosSemana.reduce((acc, t) => acc + t.monto, 0);
 
+      // CÁLCULO MENSUAL: NÓMINA VS GASTO MENSUAL (PARA EL MES DE LA SEMANA VISUALIZADA)
+      const mesReferenciaStr = rangoSemanaActual.inicio.substring(0, 7); // YYYY-MM
+      const mesesNombres = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+      const mesIdx = parseInt(mesReferenciaStr.split('-')[1], 10) - 1;
+      const nombreMesReferencia = `${mesesNombres[mesIdx]} ${mesReferenciaStr.split('-')[0]}`;
+
+      const ingresoNominaMensual = transaccionesOrdenadas
+        .filter(t => t.tipo === 'Ingreso' && t.categoria === 'Nomina' && t.fecha.startsWith(mesReferenciaStr))
+        .reduce((acc, t) => acc + t.monto, 0);
+
+      const gastoMensualSinTransferencias = transaccionesOrdenadas
+        .filter(t => t.tipo === 'Egreso' && t.distribucion !== 'Movimiento' && t.categoria !== 'Traspaso entre cuentas' && t.fecha.startsWith(mesReferenciaStr))
+        .reduce((acc, t) => acc + t.monto, 0);
+
+      const balanceMensual = ingresoNominaMensual - gastoMensualSinTransferencias;
+      const pctGastoMensual = ingresoNominaMensual > 0 ? Math.min(100, (gastoMensualSinTransferencias / ingresoNominaMensual) * 100) : (gastoMensualSinTransferencias > 0 ? 100 : 0);
+
+      // DISTRIBUCIONES SEMANALES
       const distribucionesResumenEgresos = {};
       DISTRIBUCIONES_LISTA.forEach(d => distribucionesResumenEgresos[d] = 0);
 
@@ -491,6 +608,19 @@
           superado: gastoReal > montoMeta && montoMeta > 0
         };
       });
+
+      // RENDIMIENTOS ACUMULADOS (MES ACTUAL E HISTÓRICO TOTAL)
+      const mesActualHoy = hoyStr.substring(0, 7);
+      const esMovimientoRendimiento = (t) => 
+        t.tipo === 'Ingreso' && (t.categoria === 'Intereses' || (t.concepto && t.concepto.includes('Rendimiento Diario')));
+
+      const rendimientoAcumuladoMes = transacciones
+        .filter(t => esMovimientoRendimiento(t) && t.fecha.startsWith(mesActualHoy))
+        .reduce((acc, t) => acc + t.monto, 0);
+
+      const rendimientoAcumuladoHistorico = transacciones
+        .filter(t => esMovimientoRendimiento(t))
+        .reduce((acc, t) => acc + t.monto, 0);
 
       // ACCIONES
       const handleAgregarMovimiento = (e) => {
@@ -550,7 +680,7 @@
 
         setMonto('');
         setConcepto('');
-        setActiveTab('resumen');
+        setActiveTab('semanal');
       };
 
       const handleEliminarMovimiento = (id) => {
@@ -612,7 +742,7 @@
         });
       };
 
-      // Totales
+      // Totales Generales
       const cuentasDebito = cuentas.filter(c => c.tipoCuenta !== 'Credito');
       const cuentasCredito = cuentas.filter(c => c.tipoCuenta === 'Credito');
 
@@ -644,126 +774,157 @@
             </div>
           </div>
 
-          {/* Menú Superior Navegación */}
-          <div class="grid grid-cols-4 gap-1 bg-slate-800 p-1 rounded-xl mb-5 text-center text-xs font-semibold">
-            <button onClick={() => setActiveTab('resumen')} class={`py-2 rounded-lg ${activeTab === 'resumen' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Resumen</button>
-            <button onClick={() => setActiveTab('captura')} class={`py-2 rounded-lg ${activeTab === 'captura' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>+ Captura</button>
-            <button onClick={() => setActiveTab('semanal')} class={`py-2 rounded-lg ${activeTab === 'semanal' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Semanal</button>
-            <button onClick={() => setActiveTab('cuentas')} class={`py-2 rounded-lg ${activeTab === 'cuentas' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Config</button>
+          {/* MENÚ SUPERIOR EN EL NUEVO ORDEN: Semanal | + Captura | Resumen | Configuración */}
+          <div class="grid grid-cols-4 gap-1 bg-slate-800 p-1 rounded-xl mb-5 text-center text-[11px] font-semibold">
+            <button onClick={() => setActiveTab('semanal')} class={`py-2 rounded-lg transition ${activeTab === 'semanal' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Semanal</button>
+            <button onClick={() => setActiveTab('captura')} class={`py-2 rounded-lg transition ${activeTab === 'captura' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>+ Captura</button>
+            <button onClick={() => setActiveTab('resumen')} class={`py-2 rounded-lg transition ${activeTab === 'resumen' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Resumen</button>
+            <button onClick={() => setActiveTab('cuentas')} class={`py-2 rounded-lg transition ${activeTab === 'cuentas' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Configuración</button>
           </div>
 
-          {/* TAB 1: RESUMEN GENERAL */}
-          {activeTab === 'resumen' && (
+          {/* TAB 1 (PANTALLA DE INICIO): CONTROL DE GASTO SEMANAL */}
+          {activeTab === 'semanal' && (
             <div class="space-y-4">
-              <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 shadow-md space-y-3">
-                <div>
-                  <span class="text-xs text-slate-400 font-medium uppercase tracking-wider">Patrimonio Neto Real (Débito - Deuda)</span>
-                  <div class={`text-3xl font-extrabold mt-0.5 ${patrimonioNetoReal >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    ${patrimonioNetoReal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+              {/* Acumulado Mensual: Ingreso Nómina vs Gasto Mensual */}
+              <div class="bg-slate-800 p-4 rounded-2xl border border-sky-500/40 shadow-md space-y-2.5">
+                <div class="flex justify-between items-center">
+                  <span class="text-[11px] font-bold text-sky-400 uppercase tracking-wider">Acumulado Mensual ({nombreMesReferencia})</span>
+                  <span class={`text-[11px] font-bold ${balanceMensual >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {balanceMensual >= 0 ? `Disponible: +$${balanceMensual.toLocaleString('es-MX', {minimumFractionDigits: 2})}` : `Déficit: -$${Math.abs(balanceMensual).toLocaleString('es-MX', {minimumFractionDigits: 2})}`}
+                  </span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 text-xs pt-1">
+                  <div class="bg-slate-900/60 p-2.5 rounded-xl border border-slate-800">
+                    <span class="text-[10px] text-slate-400 block">Ingreso Nómina (Mes)</span>
+                    <span class="text-sm font-extrabold text-emerald-400">${ingresoNominaMensual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
+                  </div>
+                  <div class="bg-slate-900/60 p-2.5 rounded-xl border border-slate-800 text-right">
+                    <span class="text-[10px] text-slate-400 block">Gasto Real (Sin Transf.)</span>
+                    <span class="text-sm font-extrabold text-rose-400">-${gastoMensualSinTransferencias.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
                   </div>
                 </div>
 
-                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-700/60 text-xs">
-                  <div>
-                    <span class="text-slate-400">Dinero en Débito:</span>
-                    <div class="text-white font-bold text-sm">${totalSaldoDebito.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                <div class="space-y-1">
+                  <div class="w-full bg-slate-900 h-2 rounded-full overflow-hidden">
+                    <div 
+                      class={`${gastoMensualSinTransferencias > ingresoNominaMensual && ingresoNominaMensual > 0 ? 'bg-rose-500' : 'bg-sky-400'} h-full rounded-full transition-all duration-300`}
+                      style={{ width: `${pctGastoMensual}%` }}>
+                    </div>
                   </div>
-                  <div>
-                    <span class="text-slate-400">Deuda Crédito:</span>
-                    <div class="text-rose-400 font-bold text-sm">-${totalDeudaCredito.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                  <div class="flex justify-between text-[10px] text-slate-400">
+                    <span>Consumo sobre Nómina</span>
+                    <span>{ingresoNominaMensual > 0 ? `${((gastoMensualSinTransferencias / ingresoNominaMensual) * 100).toFixed(1)}%` : 'Sin nómina capturada'}</span>
                   </div>
                 </div>
-
-                <div class="pt-2 border-t border-slate-700/60 flex justify-between items-center text-xs">
-                  <span class="text-slate-400">Crédito Disponible Total:</span>
-                  <span class="text-sky-400 font-bold">${totalDisponibleCredito.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
-                </div>
-
-                <div class="pt-2 border-t border-slate-700/60 flex justify-between items-center text-xs">
-                  <span class="text-slate-400">Rendimiento Estimado/Día:</span>
-                  <span class="text-emerald-400 font-bold">+${rendimientoDiarioTotal.toFixed(2)} MXN</span>
-                </div>
-
-                <button 
-                  onClick={handleBotonCapitalizar}
-                  class="w-full mt-2 bg-slate-700 hover:bg-slate-600 border border-emerald-500/30 text-emerald-300 font-bold py-2 rounded-xl text-xs flex justify-center items-center gap-1 transition">
-                  ⚡ Capitalizar Rendimientos de Hoy
-                </button>
               </div>
 
-              {/* Cuentas Débito */}
-              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-                <h2 class="text-xs font-bold text-emerald-400 uppercase tracking-wider mb-3">Cuentas de Débito e Inversión</h2>
-                <div class="space-y-2">
-                  {cuentasDebito.map(c => {
-                    const saldoActual = obtenerSaldoCuenta(c.nombre);
-                    const tasaActual = obtenerTasaVigente(c, hoyStr);
-                    const rendDia = tasaActual > 0 ? (saldoActual * (tasaActual / 100 / 365)) : 0;
+              {/* Navegador de Semanas */}
+              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
+                <div class="flex justify-between items-center">
+                  <button 
+                    onClick={() => { setSemanaOffset(semanaOffset - 1); setDistribucionSeleccionada(null); }} 
+                    class="bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-200">
+                    ◀ Semana Anterior
+                  </button>
+                  <span class="text-xs font-bold text-emerald-400">
+                    {semanaOffset === 0 ? 'Semana En Curso' : `Semana (${semanaOffset})`}
+                  </span>
+                  <button 
+                    onClick={() => { setSemanaOffset(semanaOffset + 1); setDistribucionSeleccionada(null); }} 
+                    class="bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-200"
+                    disabled={semanaOffset >= 0}>
+                    Siguiente ▶
+                  </button>
+                </div>
+
+                <div class="text-center pt-1 border-t border-slate-700/60">
+                  <span class="text-[11px] text-slate-400">Corte de Nómina (Viernes ➔ Jueves):</span>
+                  <div class="text-xs font-bold text-slate-200 mt-0.5">
+                    {rangoSemanaActual.inicio} ➔ {rangoSemanaActual.fin}
+                  </div>
+                </div>
+
+                <div class="pt-2 grid grid-cols-2 gap-2 border-t border-slate-700/60 text-xs">
+                  <div>
+                    <span class="text-slate-400">Ingreso Base:</span>
+                    <div class="text-emerald-400 font-bold">${ingresoBaseSemanal.toLocaleString('es-MX')}</div>
+                  </div>
+                  <div class="text-right">
+                    <span class="text-slate-400">Total Gastado:</span>
+                    <div class="text-rose-400 font-bold">-${totalGastoSemanal.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Gráfica Circular de Gastos de la Semana */}
+              <GraficaCircularGastos datos={listaDistribucionesSemana} />
+
+              {/* Desglose por Distribución con clic para ver lista de gastos */}
+              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
+                <div class="flex justify-between items-center">
+                  <h3 class="text-xs font-bold text-emerald-400 uppercase tracking-wider">
+                    Distribuciones de Gasto (Toca para ver detalle)
+                  </h3>
+                  {distribucionSeleccionada && (
+                    <button onClick={() => setDistribucionSeleccionada(null)} class="text-[10px] text-sky-400 hover:underline">
+                      Ver Todos
+                    </button>
+                  )}
+                </div>
+
+                <div class="space-y-3">
+                  {listaDistribucionesSemana.map((d, idx) => {
+                    const esSeleccionada = distribucionSeleccionada === d.distribucion;
                     return (
-                      <div key={c.id} class="flex justify-between items-center text-sm p-2 rounded-lg bg-slate-900/60">
-                        <div>
-                          <span class="font-semibold text-slate-200">{c.nombre}</span>
-                          {tasaActual > 0 && <span class="text-xs text-emerald-400 ml-2">({tasaActual}%)</span>}
-                          {rendDia > 0 && <div class="text-[10px] text-slate-400">+${rendDia.toFixed(2)}/día</div>}
+                      <div 
+                        key={idx} 
+                        onClick={() => setDistribucionSeleccionada(esSeleccionada ? null : d.distribucion)}
+                        class={`p-3 rounded-xl space-y-2 border transition cursor-pointer ${esSeleccionada ? 'bg-slate-900 border-emerald-500 shadow-md ring-1 ring-emerald-500' : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'}`}>
+                        <div class="flex justify-between items-start text-xs">
+                          <div>
+                            <span class="font-bold text-slate-200 block">{d.distribucion}</span>
+                            <span class="text-[10px] text-slate-400">
+                              Meta: {d.pctMeta}% (${d.montoMeta.toLocaleString('es-MX')})
+                            </span>
+                          </div>
+                          <div class="text-right">
+                            <span class={`font-bold ${d.superado ? 'text-rose-400' : 'text-emerald-400'}`}>
+                              ${d.montoReal.toLocaleString('es-MX', {minimumFractionDigits: 2})}
+                            </span>
+                            <span class="text-slate-400 ml-1 font-bold text-[11px]">({d.pctReal}%)</span>
+                          </div>
                         </div>
-                        <span class="font-bold text-white">${saldoActual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
+
+                        <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden flex">
+                          <div 
+                            class={`${d.superado ? 'bg-rose-500' : 'bg-emerald-500'} h-full rounded-full transition-all duration-300`}
+                            style={{ width: `${Math.min(100, d.pctReal)}%` }}>
+                          </div>
+                        </div>
                       </div>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Cuentas Crédito */}
-              {cuentasCredito.length > 0 && (
-                <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-                  <h2 class="text-xs font-bold text-sky-400 uppercase tracking-wider mb-3">Tarjeta de Crédito</h2>
-                  <div class="space-y-3">
-                    {cuentasCredito.map(c => {
-                      const deudaActual = obtenerSaldoCuenta(c.nombre);
-                      const disponible = c.limiteCredito - deudaActual;
-                      return (
-                        <div key={c.id} class="p-3 rounded-xl bg-slate-900/60 space-y-1.5 border border-slate-800">
-                          <div class="flex justify-between items-center text-sm">
-                            <span class="font-bold text-slate-100">{c.nombre}</span>
-                            <span class="text-xs text-slate-400">Límite: ${c.limiteCredito.toLocaleString('es-MX')}</span>
-                          </div>
-                          <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-800">
-                            <div>
-                              <span class="text-slate-400">Deuda Actual:</span>
-                              <div class="font-bold text-rose-400">-${deudaActual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
-                            </div>
-                            <div class="text-right">
-                              <span class="text-slate-400">Disponible:</span>
-                              <div class="font-bold text-sky-400">${disponible.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+              {/* Detalle de Movimientos Filtrados por Distribución */}
+              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
+                <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  {distribucionSeleccionada ? `Gastos de: ${distribucionSeleccionada}` : 'Todos los Egresos de esta Semana'}
+                </h3>
 
-              {/* Últimos Movimientos */}
-              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-                <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Hoja de Captura (Ordenados por Fecha de Ejecución)</h2>
-                {transaccionesOrdenadas.length === 0 ? (
-                  <p class="text-xs text-slate-500 text-center py-4">No hay movimientos registrados.</p>
+                {(distribucionSeleccionada ? gastosDeDistribucionSel : egresosSemana).length === 0 ? (
+                  <p class="text-xs text-slate-500 text-center py-2">No hay gastos registrados para este filtro.</p>
                 ) : (
                   <div class="space-y-2">
-                    {transaccionesOrdenadas.map(t => (
-                      <div key={t.id} class="flex justify-between items-center text-sm p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-                        <div class="flex-1 pr-2">
-                          <div class="font-semibold text-slate-200">{t.concepto}</div>
-                          <div class="text-xs text-slate-400">{t.cuenta} • <span class="text-emerald-400 font-medium">{t.categoria || 'Gasto'}</span> • <span class="text-slate-500">{t.distribucion}</span></div>
-                          <div class="text-[10px] text-sky-400 font-medium">Ejecutado: {t.fecha}</div>
+                    {(distribucionSeleccionada ? gastosDeDistribucionSel : egresosSemana).map(t => (
+                      <div key={t.id} class="flex justify-between items-center text-xs p-2.5 bg-slate-900/60 rounded-lg border border-slate-800">
+                        <div>
+                          <div class="font-semibold text-slate-200">{t.concepto} ({t.cuenta})</div>
+                          <div class="text-[10px] text-slate-400"><span class="text-emerald-400">{t.categoria}</span> • <span class="text-sky-400">{t.fecha}</span></div>
                         </div>
-                        <div class="flex items-center space-x-3">
-                          <span class={`font-bold ${t.tipo === 'Ingreso' ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            {t.tipo === 'Ingreso' ? '+' : '-'}${t.monto.toLocaleString()}
-                          </span>
-                          <button onClick={() => handleEliminarMovimiento(t.id)} class="text-slate-500 hover:text-rose-400 text-xs">✕</button>
-                        </div>
+                        <span class="font-bold text-rose-400">-${t.monto.toLocaleString()}</span>
                       </div>
                     ))}
                   </div>
@@ -772,7 +933,7 @@
             </div>
           )}
 
-          {/* TAB 2: CAPTURA DE GASTO */}
+          {/* TAB 2: + CAPTURA */}
           {activeTab === 'captura' && (
             <form onSubmit={handleAgregarMovimiento} class="bg-slate-800 p-5 rounded-2xl border border-slate-700 space-y-4">
               <h2 class="text-sm font-bold text-slate-200">Registrar Movimiento</h2>
@@ -862,112 +1023,132 @@
             </form>
           )}
 
-          {/* TAB 3: CONTROL DE GASTO SEMANAL */}
-          {activeTab === 'semanal' && (
+          {/* TAB 3: RESUMEN GENERAL (CON RENDIMIENTO ACUMULADO DEL MES E HISTÓRICO) */}
+          {activeTab === 'resumen' && (
             <div class="space-y-4">
-              {/* Navegador de Semanas */}
-              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
-                <div class="flex justify-between items-center">
-                  <button 
-                    onClick={() => { setSemanaOffset(semanaOffset - 1); setDistribucionSeleccionada(null); }} 
-                    class="bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-200">
-                    ◀ Semana Anterior
-                  </button>
-                  <span class="text-xs font-bold text-emerald-400">
-                    {semanaOffset === 0 ? 'Semana En Curso' : `Semana (${semanaOffset})`}
-                  </span>
-                  <button 
-                    onClick={() => { setSemanaOffset(semanaOffset + 1); setDistribucionSeleccionada(null); }} 
-                    class="bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-200"
-                    disabled={semanaOffset >= 0}>
-                    Siguiente ▶
-                  </button>
-                </div>
-
-                <div class="text-center pt-1 border-t border-slate-700/60">
-                  <span class="text-[11px] text-slate-400">Corte de Nómina (Viernes ➔ Jueves):</span>
-                  <div class="text-xs font-bold text-slate-200 mt-0.5">
-                    {rangoSemanaActual.inicio} ➔ {rangoSemanaActual.fin}
+              <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 shadow-md space-y-3">
+                <div>
+                  <span class="text-xs text-slate-400 font-medium uppercase tracking-wider">Patrimonio Neto Real (Débito - Deuda)</span>
+                  <div class={`text-3xl font-extrabold mt-0.5 ${patrimonioNetoReal >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    ${patrimonioNetoReal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
                   </div>
                 </div>
 
-                <div class="pt-2 grid grid-cols-2 gap-2 border-t border-slate-700/60 text-xs">
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-700/60 text-xs">
                   <div>
-                    <span class="text-slate-400">Ingreso Base:</span>
-                    <div class="text-emerald-400 font-bold">${ingresoBaseSemanal.toLocaleString('es-MX')}</div>
+                    <span class="text-slate-400">Dinero en Débito:</span>
+                    <div class="text-white font-bold text-sm">${totalSaldoDebito.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
                   </div>
-                  <div class="text-right">
-                    <span class="text-slate-400">Total Gastado:</span>
-                    <div class="text-rose-400 font-bold">-${totalGastoSemanal.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                  <div>
+                    <span class="text-slate-400">Deuda Crédito:</span>
+                    <div class="text-rose-400 font-bold text-sm">-${totalDeudaCredito.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
                   </div>
                 </div>
+
+                <div class="pt-2 border-t border-slate-700/60 flex justify-between items-center text-xs">
+                  <span class="text-slate-400">Crédito Disponible Total:</span>
+                  <span class="text-sky-400 font-bold">${totalDisponibleCredito.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
+                </div>
+
+                {/* BLOQUE DE RENDIMIENTOS: DIARIO, ACUMULADO DEL MES Y ACUMULADO HISTÓRICO */}
+                <div class="pt-2 border-t border-slate-700/60 space-y-2">
+                  <div class="flex justify-between items-center text-xs">
+                    <span class="text-slate-400">Rendimiento Estimado/Día:</span>
+                    <span class="text-emerald-400 font-bold">+${rendimientoDiarioTotal.toFixed(2)} MXN</span>
+                  </div>
+
+                  <div class="grid grid-cols-2 gap-2 pt-1">
+                    <div class="bg-slate-900/70 p-2.5 rounded-xl border border-emerald-500/20">
+                      <span class="text-[10px] text-slate-400 block">Rendimiento del Mes</span>
+                      <span class="text-sm font-extrabold text-emerald-400">+${rendimientoAcumuladoMes.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
+                    </div>
+                    <div class="bg-slate-900/70 p-2.5 rounded-xl border border-sky-500/20 text-right">
+                      <span class="text-[10px] text-slate-400 block">Rendimiento Histórico</span>
+                      <span class="text-sm font-extrabold text-sky-400">+${rendimientoAcumuladoHistorico.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <button 
+                  onClick={handleBotonCapitalizar}
+                  class="w-full mt-2 bg-slate-700 hover:bg-slate-600 border border-emerald-500/30 text-emerald-300 font-bold py-2 rounded-xl text-xs flex justify-center items-center gap-1 transition">
+                  ⚡ Capitalizar Rendimientos de Hoy
+                </button>
               </div>
 
-              {/* Desglose por Distribución con clic para ver lista de gastos */}
-              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
-                <div class="flex justify-between items-center">
-                  <h3 class="text-xs font-bold text-emerald-400 uppercase tracking-wider">
-                    Distribuciones de Gasto (Toca para ver detalle)
-                  </h3>
-                  {distribucionSeleccionada && (
-                    <button onClick={() => setDistribucionSeleccionada(null)} class="text-[10px] text-sky-400 hover:underline">
-                      Ver Todos
-                    </button>
-                  )}
-                </div>
-
-                <div class="space-y-3">
-                  {listaDistribucionesSemana.map((d, idx) => {
-                    const esSeleccionada = distribucionSeleccionada === d.distribucion;
+              {/* Cuentas Débito */}
+              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
+                <h2 class="text-xs font-bold text-emerald-400 uppercase tracking-wider mb-3">Cuentas de Débito e Inversión</h2>
+                <div class="space-y-2">
+                  {cuentasDebito.map(c => {
+                    const saldoActual = obtenerSaldoCuenta(c.nombre);
+                    const tasaActual = obtenerTasaVigente(c, hoyStr);
+                    const rendDia = tasaActual > 0 ? (saldoActual * (tasaActual / 100 / 365)) : 0;
                     return (
-                      <div 
-                        key={idx} 
-                        onClick={() => setDistribucionSeleccionada(esSeleccionada ? null : d.distribucion)}
-                        class={`p-3 rounded-xl space-y-2 border transition cursor-pointer ${esSeleccionada ? 'bg-slate-900 border-emerald-500 shadow-md ring-1 ring-emerald-500' : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'}`}>
-                        <div class="flex justify-between items-start text-xs">
-                          <div>
-                            <span class="font-bold text-slate-200 block">{d.distribucion}</span>
-                            <span class="text-[10px] text-slate-400">
-                              Meta: {d.pctMeta}% (${d.montoMeta.toLocaleString('es-MX')})
-                            </span>
-                          </div>
-                          <div class="text-right">
-                            <span class={`font-bold ${d.superado ? 'text-rose-400' : 'text-emerald-400'}`}>
-                              ${d.montoReal.toLocaleString('es-MX', {minimumFractionDigits: 2})}
-                            </span>
-                            <span class="text-slate-400 ml-1 font-bold text-[11px]">({d.pctReal}%)</span>
-                          </div>
+                      <div key={c.id} class="flex justify-between items-center text-sm p-2 rounded-lg bg-slate-900/60">
+                        <div>
+                          <span class="font-semibold text-slate-200">{c.nombre}</span>
+                          {tasaActual > 0 && <span class="text-xs text-emerald-400 ml-2">({tasaActual}%)</span>}
+                          {rendDia > 0 && <div class="text-[10px] text-slate-400">+${rendDia.toFixed(2)}/día</div>}
                         </div>
-
-                        <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden flex">
-                          <div 
-                            class={`${d.superado ? 'bg-rose-500' : 'bg-emerald-500'} h-full rounded-full transition-all duration-300`}
-                            style={{ width: `${Math.min(100, d.pctReal)}%` }}>
-                          </div>
-                        </div>
+                        <span class="font-bold text-white">${saldoActual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
                       </div>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Detalle de Movimientos Filtrados por Distribución */}
-              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
-                <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  {distribucionSeleccionada ? `Gastos de: ${distribucionSeleccionada}` : 'Todos los Egresos de esta Semana'}
-                </h3>
+              {/* Cuentas Crédito */}
+              {cuentasCredito.length > 0 && (
+                <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
+                  <h2 class="text-xs font-bold text-sky-400 uppercase tracking-wider mb-3">Tarjeta de Crédito</h2>
+                  <div class="space-y-3">
+                    {cuentasCredito.map(c => {
+                      const deudaActual = obtenerSaldoCuenta(c.nombre);
+                      const disponible = c.limiteCredito - deudaActual;
+                      return (
+                        <div key={c.id} class="p-3 rounded-xl bg-slate-900/60 space-y-1.5 border border-slate-800">
+                          <div class="flex justify-between items-center text-sm">
+                            <span class="font-bold text-slate-100">{c.nombre}</span>
+                            <span class="text-xs text-slate-400">Límite: ${c.limiteCredito.toLocaleString('es-MX')}</span>
+                          </div>
+                          <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-800">
+                            <div>
+                              <span class="text-slate-400">Deuda Actual:</span>
+                              <div class="font-bold text-rose-400">-${deudaActual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                            </div>
+                            <div class="text-right">
+                              <span class="text-slate-400">Disponible:</span>
+                              <div class="font-bold text-sky-400">${disponible.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                {(distribucionSeleccionada ? gastosDeDistribucionSel : egresosSemana).length === 0 ? (
-                  <p class="text-xs text-slate-500 text-center py-2">No hay gastos registrados para este filtro.</p>
+              {/* Últimos Movimientos */}
+              <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
+                <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Hoja de Captura (Ordenados por Fecha de Ejecución)</h2>
+                {transaccionesOrdenadas.length === 0 ? (
+                  <p class="text-xs text-slate-500 text-center py-4">No hay movimientos registrados.</p>
                 ) : (
                   <div class="space-y-2">
-                    {(distribucionSeleccionada ? gastosDeDistribucionSel : egresosSemana).map(t => (
-                      <div key={t.id} class="flex justify-between items-center text-xs p-2.5 bg-slate-900/60 rounded-lg border border-slate-800">
-                        <div>
-                          <div class="font-semibold text-slate-200">{t.concepto} ({t.cuenta})</div>
-                          <div class="text-[10px] text-slate-400"><span class="text-emerald-400">{t.categoria}</span> • <span class="text-sky-400">{t.fecha}</span></div>
+                    {transaccionesOrdenadas.map(t => (
+                      <div key={t.id} class="flex justify-between items-center text-sm p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
+                        <div class="flex-1 pr-2">
+                          <div class="font-semibold text-slate-200">{t.concepto}</div>
+                          <div class="text-xs text-slate-400">{t.cuenta} • <span class="text-emerald-400 font-medium">{t.categoria || 'Gasto'}</span> • <span class="text-slate-500">{t.distribucion}</span></div>
+                          <div class="text-[10px] text-sky-400 font-medium">Ejecutado: {t.fecha}</div>
                         </div>
-                        <span class="font-bold text-rose-400">-${t.monto.toLocaleString()}</span>
+                        <div class="flex items-center space-x-3">
+                          <span class={`font-bold ${t.tipo === 'Ingreso' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {t.tipo === 'Ingreso' ? '+' : '-'}${t.monto.toLocaleString()}
+                          </span>
+                          <button onClick={() => handleEliminarMovimiento(t.id)} class="text-slate-500 hover:text-rose-400 text-xs">✕</button>
+                        </div>
                       </div>
                     ))}
                   </div>
