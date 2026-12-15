@@ -197,6 +197,9 @@
       // INICIO EN PESTAÑA 'semanal'
       const [activeTab, setActiveTab] = useState('semanal');
 
+      // BUSCADOR GLOBAL EN TODAS LAS PANTALLAS
+      const [busquedaGlobal, setBusquedaGlobal] = useState('');
+
       const [ingresoBaseSemanal, setIngresoBaseSemanal] = useState(() => {
         const saved = localStorage.getItem('finanzas_ingreso_base_semanal');
         return saved ? parseFloat(saved) : 10000;
@@ -265,6 +268,10 @@
       const [cuentaTasaEditId, setCuentaTasaEditId] = useState(null);
       const [nuevaTasaFecha, setNuevaTasaFecha] = useState(hoyStr);
       const [nuevaTasaValor, setNuevaTasaValor] = useState('');
+
+      // Estados para editar límite de crédito
+      const [cuentaLimiteEditId, setCuentaLimiteEditId] = useState(null);
+      const [nuevoLimiteValor, setNuevoLimiteValor] = useState('');
 
       // Estados para crear nueva categoría
       const [nuevaCatNombre, setNuevaCatNombre] = useState('');
@@ -358,7 +365,7 @@
         }
       };
 
-      // MOTOR DE CAPITALIZACIÓN DIARIA
+      // MOTOR DE CAPITALIZACIÓN DIARIA (BASE 360 DÍAS)
       const ejecutarCapitalizacionHasta = (fechaObjetivoStr) => {
         const hoy = getFechaLocalHoy();
         const targetStr = fechaObjetivoStr > hoy ? hoy : fechaObjetivoStr;
@@ -405,7 +412,8 @@
             const saldoBase = c.saldoInicial + ing - egr;
 
             if (saldoBase > 0) {
-              const rendimiento = parseFloat((saldoBase * (tasaVigente / 100 / 365)).toFixed(2));
+              // CÁLCULO SOBRE 360 DÍAS
+              const rendimiento = parseFloat((saldoBase * (tasaVigente / 100 / 360)).toFixed(2));
               if (rendimiento > 0) {
                 const nuevoMov = {
                   id: timestamp++,
@@ -427,7 +435,7 @@
         if (contAbonos > 0) {
           setTransacciones(movsAcumulados);
           setUltimaCapitalizacion(targetStr);
-          return { abonados: contAbonos, mensaje: `¡Se abonaron ${contAbonos} rendimientos correctamente!` };
+          return { abonados: contAbonos, mensaje: `¡Se abonaron ${contAbonos} rendimientos correctamente (Base 360 días)!` };
         }
 
         setUltimaCapitalizacion(targetStr);
@@ -467,6 +475,27 @@
         setNuevaTasaValor('');
         setCuentaTasaEditId(null);
         alert('Tasa actualizada correctamente para la fecha seleccionada.');
+      };
+
+      // ACTUALIZAR LÍMITE DE CRÉDITO DE TARJETA DE CRÉDITO
+      const handleActualizarLimiteCredito = (e) => {
+        e.preventDefault();
+        const valorNum = parseFloat(nuevoLimiteValor);
+        if (isNaN(valorNum) || valorNum < 0 || !cuentaLimiteEditId) return;
+
+        setCuentas(cuentas.map(c => {
+          if (c.id === cuentaLimiteEditId) {
+            return {
+              ...c,
+              limiteCredito: valorNum
+            };
+          }
+          return c;
+        }));
+
+        setNuevoLimiteValor('');
+        setCuentaLimiteEditId(null);
+        alert('Límite de crédito actualizado correctamente.');
       };
 
       // RESPALDO
@@ -550,6 +579,28 @@
         }
         return b.fecha.localeCompare(a.fecha);
       });
+
+      // HELPER PARA FILTRADO DE BÚSQUEDA GLOBAL
+      const terminoBusqueda = busquedaGlobal.trim().toLowerCase();
+
+      const coincideBusquedaMovimiento = (t) => {
+        if (!terminoBusqueda) return true;
+        return (
+          (t.concepto && t.concepto.toLowerCase().includes(terminoBusqueda)) ||
+          (t.cuenta && t.cuenta.toLowerCase().includes(terminoBusqueda)) ||
+          (t.categoria && t.categoria.toLowerCase().includes(terminoBusqueda)) ||
+          (t.distribucion && t.distribucion.toLowerCase().includes(terminoBusqueda)) ||
+          (t.fecha && t.fecha.includes(terminoBusqueda))
+        );
+      };
+
+      const coincideBusquedaCuenta = (c) => {
+        if (!terminoBusqueda) return true;
+        return (
+          (c.nombre && c.nombre.toLowerCase().includes(terminoBusqueda)) ||
+          (c.tipoCuenta && c.tipoCuenta.toLowerCase().includes(terminoBusqueda))
+        );
+      };
 
       const egresosSemana = transaccionesOrdenadas.filter(t => 
         t.tipo === 'Egreso' && 
@@ -753,18 +804,26 @@
       const totalLimiteCredito = cuentasCredito.reduce((acc, c) => acc + c.limiteCredito, 0);
       const totalDisponibleCredito = totalLimiteCredito - totalDeudaCredito;
 
+      // RENDIMIENTO DIARIO ESTIMADO (BASE 360 DÍAS)
       const rendimientoDiarioTotal = cuentasDebito.reduce((acc, c) => {
         const saldoActual = obtenerSaldoCuenta(c.nombre);
         const tasaHoy = obtenerTasaVigente(c, hoyStr);
-        return acc + (saldoActual > 0 ? (saldoActual * (tasaHoy / 100 / 365)) : 0);
+        return acc + (saldoActual > 0 ? (saldoActual * (tasaHoy / 100 / 360)) : 0);
       }, 0);
 
-      const gastosDeDistribucionSel = egresosSemana.filter(t => t.distribucion === distribucionSeleccionada);
+      // LISTAS FILTRADAS POR BÚSQUEDA GLOBAL
+      const cuentasDebitoFiltradas = cuentasDebito.filter(coincideBusquedaCuenta);
+      const cuentasCreditoFiltradas = cuentasCredito.filter(coincideBusquedaCuenta);
+      const cuentasTodasFiltradas = cuentas.filter(coincideBusquedaCuenta);
+      const transaccionesFiltradas = transaccionesOrdenadas.filter(coincideBusquedaMovimiento);
+
+      const egresosSemanaFiltrados = egresosSemana.filter(coincideBusquedaMovimiento);
+      const gastosDeDistribucionSel = egresosSemanaFiltrados.filter(t => t.distribucion === distribucionSeleccionada);
 
       return (
         <div class="max-w-md mx-auto p-4 pb-24">
           {/* Header */}
-          <div class="flex justify-between items-center mb-5">
+          <div class="flex justify-between items-center mb-4">
             <div>
               <h1 class="text-xl font-bold text-emerald-400">Finanzas Personales</h1>
               <p class="text-xs text-slate-400">Control de Saldos y Presupuesto Semanal</p>
@@ -774,13 +833,71 @@
             </div>
           </div>
 
-          {/* MENÚ SUPERIOR EN EL NUEVO ORDEN: Semanal | + Captura | Resumen | Configuración */}
-          <div class="grid grid-cols-4 gap-1 bg-slate-800 p-1 rounded-xl mb-5 text-center text-[11px] font-semibold">
+          {/* MENÚ SUPERIOR: Semanal | + Captura | Resumen | Configuración */}
+          <div class="grid grid-cols-4 gap-1 bg-slate-800 p-1 rounded-xl mb-3 text-center text-[11px] font-semibold">
             <button onClick={() => setActiveTab('semanal')} class={`py-2 rounded-lg transition ${activeTab === 'semanal' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Semanal</button>
             <button onClick={() => setActiveTab('captura')} class={`py-2 rounded-lg transition ${activeTab === 'captura' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>+ Captura</button>
             <button onClick={() => setActiveTab('resumen')} class={`py-2 rounded-lg transition ${activeTab === 'resumen' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Resumen</button>
             <button onClick={() => setActiveTab('cuentas')} class={`py-2 rounded-lg transition ${activeTab === 'cuentas' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Configuración</button>
           </div>
+
+          {/* BUSCADOR GLOBAL DISPONIBLE EN TODAS LAS PANTALLAS */}
+          <div class="relative mb-4">
+            <input
+              type="text"
+              placeholder="🔍 Buscar cuenta, gasto, categoría o fecha..."
+              value={busquedaGlobal}
+              onChange={(e) => setBusquedaGlobal(e.target.value)}
+              class="w-full bg-slate-800/90 border border-slate-700 rounded-xl pl-3.5 pr-8 py-2 text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
+            />
+            {busquedaGlobal && (
+              <button
+                onClick={() => setBusquedaGlobal('')}
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs font-bold">
+                ✕
+              </button>
+            )}
+          </div>
+
+          {/* RESULTADOS RÁPIDOS DE BÚSQUEDA EN CAPTURA */}
+          {activeTab === 'captura' && terminoBusqueda && (
+            <div class="bg-slate-800 p-4 rounded-2xl border border-emerald-500/40 space-y-2 mb-4">
+              <div class="flex justify-between items-center">
+                <h3 class="text-xs font-bold text-emerald-400 uppercase">Resultados de Búsqueda ({transaccionesFiltradas.length + cuentasTodasFiltradas.length})</h3>
+                <button onClick={() => setBusquedaGlobal('')} class="text-[10px] text-slate-400 hover:underline">Limpiar</button>
+              </div>
+              {cuentasTodasFiltradas.length > 0 && (
+                <div class="space-y-1">
+                  <span class="text-[10px] text-slate-400 font-semibold">Cuentas coincidentes:</span>
+                  {cuentasTodasFiltradas.map(c => (
+                    <div key={c.id} class="flex justify-between items-center text-xs p-2 bg-slate-900/70 rounded-lg">
+                      <span class="font-bold text-slate-200">{c.nombre} ({c.tipoCuenta})</span>
+                      <span class="font-bold text-emerald-400">${obtenerSaldoCuenta(c.nombre).toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {transaccionesFiltradas.length > 0 && (
+                <div class="space-y-1 pt-1">
+                  <span class="text-[10px] text-slate-400 font-semibold">Movimientos coincidentes:</span>
+                  {transaccionesFiltradas.slice(0, 8).map(t => (
+                    <div key={t.id} class="flex justify-between items-center text-xs p-2 bg-slate-900/70 rounded-lg">
+                      <div>
+                        <div class="font-semibold text-slate-200">{t.concepto} ({t.cuenta})</div>
+                        <div class="text-[10px] text-slate-400">{t.categoria} • {t.fecha}</div>
+                      </div>
+                      <span class={`font-bold ${t.tipo === 'Ingreso' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {t.tipo === 'Ingreso' ? '+' : '-'}${t.monto.toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {cuentasTodasFiltradas.length === 0 && transaccionesFiltradas.length === 0 && (
+                <p class="text-xs text-slate-400 text-center py-2">No se encontraron cuentas ni gastos con "{busquedaGlobal}".</p>
+              )}
+            </div>
+          )}
 
           {/* TAB 1 (PANTALLA DE INICIO): CONTROL DE GASTO SEMANAL */}
           {activeTab === 'semanal' && (
@@ -908,17 +1025,18 @@
                 </div>
               </div>
 
-              {/* Detalle de Movimientos Filtrados por Distribución */}
+              {/* Detalle de Movimientos Filtrados por Distribución y Búsqueda */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
                 <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">
                   {distribucionSeleccionada ? `Gastos de: ${distribucionSeleccionada}` : 'Todos los Egresos de esta Semana'}
+                  {terminoBusqueda && ` (Filtro: "${busquedaGlobal}")`}
                 </h3>
 
-                {(distribucionSeleccionada ? gastosDeDistribucionSel : egresosSemana).length === 0 ? (
+                {(distribucionSeleccionada ? gastosDeDistribucionSel : egresosSemanaFiltrados).length === 0 ? (
                   <p class="text-xs text-slate-500 text-center py-2">No hay gastos registrados para este filtro.</p>
                 ) : (
                   <div class="space-y-2">
-                    {(distribucionSeleccionada ? gastosDeDistribucionSel : egresosSemana).map(t => (
+                    {(distribucionSeleccionada ? gastosDeDistribucionSel : egresosSemanaFiltrados).map(t => (
                       <div key={t.id} class="flex justify-between items-center text-xs p-2.5 bg-slate-900/60 rounded-lg border border-slate-800">
                         <div>
                           <div class="font-semibold text-slate-200">{t.concepto} ({t.cuenta})</div>
@@ -1023,7 +1141,7 @@
             </form>
           )}
 
-          {/* TAB 3: RESUMEN GENERAL (CON RENDIMIENTO ACUMULADO DEL MES E HISTÓRICO) */}
+          {/* TAB 3: RESUMEN GENERAL (BASE 360 DÍAS + BÚSQUEDA) */}
           {activeTab === 'resumen' && (
             <div class="space-y-4">
               <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 shadow-md space-y-3">
@@ -1050,10 +1168,10 @@
                   <span class="text-sky-400 font-bold">${totalDisponibleCredito.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
                 </div>
 
-                {/* BLOQUE DE RENDIMIENTOS: DIARIO, ACUMULADO DEL MES Y ACUMULADO HISTÓRICO */}
+                {/* BLOQUE DE RENDIMIENTOS: DIARIO (360 DÍAS), ACUMULADO DEL MES Y ACUMULADO HISTÓRICO */}
                 <div class="pt-2 border-t border-slate-700/60 space-y-2">
                   <div class="flex justify-between items-center text-xs">
-                    <span class="text-slate-400">Rendimiento Estimado/Día:</span>
+                    <span class="text-slate-400">Rendimiento Estimado/Día (360d):</span>
                     <span class="text-emerald-400 font-bold">+${rendimientoDiarioTotal.toFixed(2)} MXN</span>
                   </div>
 
@@ -1078,65 +1196,80 @@
 
               {/* Cuentas Débito */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-                <h2 class="text-xs font-bold text-emerald-400 uppercase tracking-wider mb-3">Cuentas de Débito e Inversión</h2>
-                <div class="space-y-2">
-                  {cuentasDebito.map(c => {
-                    const saldoActual = obtenerSaldoCuenta(c.nombre);
-                    const tasaActual = obtenerTasaVigente(c, hoyStr);
-                    const rendDia = tasaActual > 0 ? (saldoActual * (tasaActual / 100 / 365)) : 0;
-                    return (
-                      <div key={c.id} class="flex justify-between items-center text-sm p-2 rounded-lg bg-slate-900/60">
-                        <div>
-                          <span class="font-semibold text-slate-200">{c.nombre}</span>
-                          {tasaActual > 0 && <span class="text-xs text-emerald-400 ml-2">({tasaActual}%)</span>}
-                          {rendDia > 0 && <div class="text-[10px] text-slate-400">+${rendDia.toFixed(2)}/día</div>}
+                <h2 class="text-xs font-bold text-emerald-400 uppercase tracking-wider mb-3">
+                  Cuentas de Débito e Inversión {terminoBusqueda && `(${cuentasDebitoFiltradas.length})`}
+                </h2>
+                {cuentasDebitoFiltradas.length === 0 ? (
+                  <p class="text-xs text-slate-500 text-center py-2">Sin cuentas de débito que coincidan con la búsqueda.</p>
+                ) : (
+                  <div class="space-y-2">
+                    {cuentasDebitoFiltradas.map(c => {
+                      const saldoActual = obtenerSaldoCuenta(c.nombre);
+                      const tasaActual = obtenerTasaVigente(c, hoyStr);
+                      // RENDIMIENTO DIARIO SOBRE 360 DÍAS
+                      const rendDia = tasaActual > 0 ? (saldoActual * (tasaActual / 100 / 360)) : 0;
+                      return (
+                        <div key={c.id} class="flex justify-between items-center text-sm p-2 rounded-lg bg-slate-900/60">
+                          <div>
+                            <span class="font-semibold text-slate-200">{c.nombre}</span>
+                            {tasaActual > 0 && <span class="text-xs text-emerald-400 ml-2">({tasaActual}%)</span>}
+                            {rendDia > 0 && <div class="text-[10px] text-slate-400">+${rendDia.toFixed(2)}/día</div>}
+                          </div>
+                          <span class="font-bold text-white">${saldoActual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
                         </div>
-                        <span class="font-bold text-white">${saldoActual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Cuentas Crédito */}
               {cuentasCredito.length > 0 && (
                 <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-                  <h2 class="text-xs font-bold text-sky-400 uppercase tracking-wider mb-3">Tarjeta de Crédito</h2>
-                  <div class="space-y-3">
-                    {cuentasCredito.map(c => {
-                      const deudaActual = obtenerSaldoCuenta(c.nombre);
-                      const disponible = c.limiteCredito - deudaActual;
-                      return (
-                        <div key={c.id} class="p-3 rounded-xl bg-slate-900/60 space-y-1.5 border border-slate-800">
-                          <div class="flex justify-between items-center text-sm">
-                            <span class="font-bold text-slate-100">{c.nombre}</span>
-                            <span class="text-xs text-slate-400">Límite: ${c.limiteCredito.toLocaleString('es-MX')}</span>
-                          </div>
-                          <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-800">
-                            <div>
-                              <span class="text-slate-400">Deuda Actual:</span>
-                              <div class="font-bold text-rose-400">-${deudaActual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                  <h2 class="text-xs font-bold text-sky-400 uppercase tracking-wider mb-3">
+                    Tarjeta de Crédito {terminoBusqueda && `(${cuentasCreditoFiltradas.length})`}
+                  </h2>
+                  {cuentasCreditoFiltradas.length === 0 ? (
+                    <p class="text-xs text-slate-500 text-center py-2">Sin tarjetas de crédito que coincidan con la búsqueda.</p>
+                  ) : (
+                    <div class="space-y-3">
+                      {cuentasCreditoFiltradas.map(c => {
+                        const deudaActual = obtenerSaldoCuenta(c.nombre);
+                        const disponible = c.limiteCredito - deudaActual;
+                        return (
+                          <div key={c.id} class="p-3 rounded-xl bg-slate-900/60 space-y-1.5 border border-slate-800">
+                            <div class="flex justify-between items-center text-sm">
+                              <span class="font-bold text-slate-100">{c.nombre}</span>
+                              <span class="text-xs text-slate-400">Límite: ${c.limiteCredito.toLocaleString('es-MX')}</span>
                             </div>
-                            <div class="text-right">
-                              <span class="text-slate-400">Disponible:</span>
-                              <div class="font-bold text-sky-400">${disponible.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                            <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-800">
+                              <div>
+                                <span class="text-slate-400">Deuda Actual:</span>
+                                <div class="font-bold text-rose-400">-${deudaActual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                              </div>
+                              <div class="text-right">
+                                <span class="text-slate-400">Disponible:</span>
+                                <div class="font-bold text-sky-400">${disponible.toLocaleString('es-MX', {minimumFractionDigits: 2})}</div>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* Últimos Movimientos */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-                <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Hoja de Captura (Ordenados por Fecha de Ejecución)</h2>
-                {transaccionesOrdenadas.length === 0 ? (
-                  <p class="text-xs text-slate-500 text-center py-4">No hay movimientos registrados.</p>
+                <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">
+                  Hoja de Captura {terminoBusqueda ? `(Resultados: ${transaccionesFiltradas.length})` : '(Ordenados por Fecha de Ejecución)'}
+                </h2>
+                {transaccionesFiltradas.length === 0 ? (
+                  <p class="text-xs text-slate-500 text-center py-4">No hay movimientos registrados que coincidan.</p>
                 ) : (
                   <div class="space-y-2">
-                    {transaccionesOrdenadas.map(t => (
+                    {transaccionesFiltradas.map(t => (
                       <div key={t.id} class="flex justify-between items-center text-sm p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
                         <div class="flex-1 pr-2">
                           <div class="font-semibold text-slate-200">{t.concepto}</div>
@@ -1157,7 +1290,7 @@
             </div>
           )}
 
-          {/* TAB 4: CONFIGURACIÓN */}
+          {/* TAB 4: CONFIGURACIÓN (CON EDICIÓN DE LÍMITE DE CRÉDITO Y FILTRO) */}
           {activeTab === 'cuentas' && (
             <div class="space-y-4">
               {/* MODAL DE EDICIÓN DE TASA POR FECHA DE INICIO */}
@@ -1177,6 +1310,31 @@
                   </div>
                   <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 rounded-lg text-xs">
                     Aplicar Tasa a partir de esta Fecha
+                  </button>
+                </form>
+              )}
+
+              {/* MODAL DE EDICIÓN DE LÍMITE DE CRÉDITO */}
+              {cuentaLimiteEditId && (
+                <form onSubmit={handleActualizarLimiteCredito} class="bg-slate-800 p-4 rounded-2xl border border-sky-500/50 space-y-3">
+                  <div class="flex justify-between items-center">
+                    <h3 class="text-xs font-bold text-sky-400 uppercase">Modificar Límite de Crédito</h3>
+                    <button type="button" onClick={() => setCuentaLimiteEditId(null)} class="text-slate-400 text-xs">✕ Cancelar</button>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] text-slate-400 mb-1">Nuevo Límite de Crédito ($)</label>
+                    <input 
+                      type="number" 
+                      step="0.01" 
+                      placeholder="Ej. 35000" 
+                      value={nuevoLimiteValor} 
+                      onChange={e => setNuevoLimiteValor(e.target.value)} 
+                      class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 font-bold" 
+                      required 
+                    />
+                  </div>
+                  <button type="submit" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 rounded-lg text-xs">
+                    Guardar Nuevo Límite de Crédito
                   </button>
                 </form>
               )}
@@ -1274,50 +1432,60 @@
                 </button>
               </form>
 
-              {/* Lista de Cuentas con Historial de Tasas */}
+              {/* Lista de Cuentas con Historial de Tasas y Edición de Límite de Crédito */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
-                <h3 class="text-xs font-bold text-slate-400 uppercase">Cuentas Registradas</h3>
-                {cuentas.map(c => {
-                  const tasaActual = obtenerTasaVigente(c, hoyStr);
-                  return (
-                    <div key={c.id} class="p-3 bg-slate-900/60 rounded-xl space-y-2 border border-slate-800">
-                      <div class="flex justify-between items-center text-sm font-bold text-white">
-                        <span>{c.nombre} <span class="text-xs font-normal text-slate-400">({c.tipoCuenta})</span></span>
-                        <button onClick={() => handleEliminarCuenta(c.id)} class="text-rose-400 text-xs hover:underline">Eliminar</button>
-                      </div>
+                <h3 class="text-xs font-bold text-slate-400 uppercase">
+                  Cuentas Registradas {terminoBusqueda && `(${cuentasTodasFiltradas.length})`}
+                </h3>
+                {cuentasTodasFiltradas.length === 0 ? (
+                  <p class="text-xs text-slate-500 text-center py-2">No se encontraron cuentas con "{busquedaGlobal}".</p>
+                ) : (
+                  cuentasTodasFiltradas.map(c => {
+                    const tasaActual = obtenerTasaVigente(c, hoyStr);
+                    return (
+                      <div key={c.id} class="p-3 bg-slate-900/60 rounded-xl space-y-2 border border-slate-800">
+                        <div class="flex justify-between items-center text-sm font-bold text-white">
+                          <span>{c.nombre} <span class="text-xs font-normal text-slate-400">({c.tipoCuenta})</span></span>
+                          <button onClick={() => handleEliminarCuenta(c.id)} class="text-rose-400 text-xs hover:underline">Eliminar</button>
+                        </div>
 
-                      {c.tipoCuenta === 'Debito' ? (
-                        <div class="space-y-1.5 pt-1 border-t border-slate-800">
-                          <div class="flex items-center justify-between text-xs text-slate-400">
-                            <span>Tasa Vigente Hoy: <strong class="text-emerald-400">{tasaActual}%</strong></span>
-                            <button 
-                              onClick={() => { setCuentaTasaEditId(c.id); setNuevaTasaValor(tasaActual); }}
+                        {c.tipoCuenta === 'Debito' ? (
+                          <div class="space-y-1.5 pt-1 border-t border-slate-800">
+                            <div class="flex items-center justify-between text-xs text-slate-400">
+                              <span>Tasa Vigente Hoy: <strong class="text-emerald-400">{tasaActual}%</strong></span>
+                              <button 
+                                onClick={() => { setCuentaTasaEditId(c.id); setNuevaTasaValor(tasaActual); }}
+                                class="text-xs text-sky-400 hover:underline font-semibold">
+                                + Cambiar Tasa por Fecha
+                              </button>
+                            </div>
+
+                            {c.historialTasas && c.historialTasas.length > 0 && (
+                              <div class="text-[10px] text-slate-500 bg-slate-950/40 p-2 rounded-lg space-y-0.5">
+                                <span class="font-bold text-slate-400">Histórico de Tasas:</span>
+                                {c.historialTasas.map((h, idx) => (
+                                  <div key={idx} class="flex justify-between">
+                                    <span>Desde {h.fechaInicio}:</span>
+                                    <span class="font-bold text-emerald-400">{h.tasa}% APY</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div class="flex items-center justify-between text-xs text-slate-400 pt-1 border-t border-slate-800">
+                            <span>Límite de Crédito: <strong class="text-sky-400">${c.limiteCredito.toLocaleString('es-MX')}</strong></span>
+                            <button
+                              onClick={() => { setCuentaLimiteEditId(c.id); setNuevoLimiteValor(c.limiteCredito); }}
                               class="text-xs text-sky-400 hover:underline font-semibold">
-                              + Cambiar Tasa por Fecha
+                              ✎ Editar Límite
                             </button>
                           </div>
-
-                          {c.historialTasas && c.historialTasas.length > 0 && (
-                            <div class="text-[10px] text-slate-500 bg-slate-950/40 p-2 rounded-lg space-y-0.5">
-                              <span class="font-bold text-slate-400">Histórico de Tasas:</span>
-                              {c.historialTasas.map((h, idx) => (
-                                <div key={idx} class="flex justify-between">
-                                  <span>Desde {h.fechaInicio}:</span>
-                                  <span class="font-bold text-emerald-400">{h.tasa}% APY</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div class="flex items-center justify-between text-xs text-slate-400 pt-1 border-t border-slate-800">
-                          <span>Límite de Crédito ($):</span>
-                          <span class="font-bold text-sky-400">${c.limiteCredito.toLocaleString()}</span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                        )}
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}
