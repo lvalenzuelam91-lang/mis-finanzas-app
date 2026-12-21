@@ -84,15 +84,15 @@
     ];
 
     const DISTRIBUCION_COLORES = {
-      "Vivienda": "#10b981",                   // emerald-500
-      "Alimentación": "#38bdf8",               // sky-400
-      "Servicios y transporte": "#f59e0b",     // amber-500
-      "Salud y seguros": "#f43f5e",            // rose-500
-      "Entretenimiento y ocio": "#a855f7",     // purple-500
-      "Cuidado personal y compras": "#ec4899", // pink-500
-      "Ahorro e inversión": "#14b8a6",         // teal-500
-      "Pago de deudas": "#f97316",             // orange-500
-      "Negocio/Actividad productiva": "#6366f1"// indigo-500
+      "Vivienda": "#10b981",
+      "Alimentación": "#38bdf8",
+      "Servicios y transporte": "#f59e0b",
+      "Salud y seguros": "#f43f5e",
+      "Entretenimiento y ocio": "#a855f7",
+      "Cuidado personal y compras": "#ec4899",
+      "Ahorro e inversión": "#14b8a6",
+      "Pago de deudas": "#f97316",
+      "Negocio/Actividad productiva": "#6366f1"
     };
 
     const DISTRIBUCION_METAS_DEFAULT = {
@@ -130,7 +130,6 @@
           <h3 class="text-xs font-bold text-emerald-400 uppercase tracking-wider">Distribución Visual de la Semana</h3>
           
           <div class="flex flex-col sm:flex-row items-center justify-around gap-4 py-1">
-            {/* SVG Donut */}
             <div class="relative w-36 h-36 flex items-center justify-center shrink-0">
               <svg class="w-full h-full -rotate-90" viewBox="0 0 140 140">
                 <circle
@@ -170,7 +169,6 @@
               </div>
             </div>
 
-            {/* Leyenda */}
             <div class="w-full space-y-1.5">
               {itemsActivos.map((item, idx) => {
                 const color = DISTRIBUCION_COLORES[item.distribucion] || "#94a3b8";
@@ -194,11 +192,13 @@
     }
 
     function App() {
-      // INICIO EN PESTAÑA 'semanal'
       const [activeTab, setActiveTab] = useState('semanal');
-
-      // BUSCADOR GLOBAL EN TODAS LAS PANTALLAS
       const [busquedaGlobal, setBusquedaGlobal] = useState('');
+
+      // Estado para el Modal de Estado de Cuenta
+      const [cuentaEstadoSel, setCuentaEstadoSel] = useState(null);
+      const [filtroDesdeEC, setFiltroDesdeEC] = useState('');
+      const [filtroHastaEC, setFiltroHastaEC] = useState('');
 
       const [ingresoBaseSemanal, setIngresoBaseSemanal] = useState(() => {
         const saved = localStorage.getItem('finanzas_ingreso_base_semanal');
@@ -269,7 +269,7 @@
       const [nuevaTasaFecha, setNuevaTasaFecha] = useState(hoyStr);
       const [nuevaTasaValor, setNuevaTasaValor] = useState('');
 
-      // Estados para editar límite de crédito
+      // Estados para editar límite de crédito (inline)
       const [cuentaLimiteEditId, setCuentaLimiteEditId] = useState(null);
       const [nuevoLimiteValor, setNuevoLimiteValor] = useState('');
 
@@ -412,7 +412,6 @@
             const saldoBase = c.saldoInicial + ing - egr;
 
             if (saldoBase > 0) {
-              // CÁLCULO SOBRE 360 DÍAS
               const rendimiento = parseFloat((saldoBase * (tasaVigente / 100 / 360)).toFixed(2));
               if (rendimiento > 0) {
                 const nuevoMov = {
@@ -451,6 +450,107 @@
         alert(res.mensaje);
       };
 
+      // GENERADOR DE ESTADO DE CUENTA POR CUENTA
+      const abrirEstadoCuenta = (cuenta) => {
+        setCuentaEstadoSel(cuenta);
+        setFiltroDesdeEC('');
+        setFiltroHastaEC('');
+      };
+
+      const calcularEstadoCuenta = (cuenta, desdeStr, hastaStr) => {
+        if (!cuenta) return null;
+
+        const esCredito = cuenta.tipoCuenta === 'Credito';
+        const movsCronologicos = transacciones
+          .filter(t => t.cuenta === cuenta.nombre)
+          .sort((a, b) => {
+            if (a.fecha === b.fecha) return a.id - b.id;
+            return a.fecha.localeCompare(b.fecha);
+          });
+
+        let saldoAcumulado = cuenta.saldoInicial || 0;
+        let saldoInicialPeriodo = saldoAcumulado;
+        let yaInicioPeriodo = !desdeStr;
+
+        const filasConSaldo = [];
+        let totalEntradas = 0;
+        let totalSalidas = 0;
+
+        movsCronologicos.forEach(t => {
+          const antesDelPeriodo = desdeStr && t.fecha < desdeStr;
+          const despuesDelPeriodo = hastaStr && t.fecha > hastaStr;
+
+          if (!yaInicioPeriodo && !antesDelPeriodo) {
+            saldoInicialPeriodo = saldoAcumulado;
+            yaInicioPeriodo = true;
+          }
+
+          if (esCredito) {
+            if (t.tipo === 'Egreso') saldoAcumulado += t.monto;
+            else saldoAcumulado -= t.monto;
+          } else {
+            if (t.tipo === 'Ingreso') saldoAcumulado += t.monto;
+            else saldoAcumulado -= t.monto;
+          }
+
+          if (!antesDelPeriodo && !despuesDelPeriodo) {
+            if (t.tipo === 'Ingreso') totalEntradas += t.monto;
+            else totalSalidas += t.monto;
+
+            filasConSaldo.push({
+              ...t,
+              saldoDespues: saldoAcumulado
+            });
+          }
+        });
+
+        if (!yaInicioPeriodo) {
+          saldoInicialPeriodo = saldoAcumulado;
+        }
+
+        const saldoFinalPeriodo = filasConSaldo.length > 0
+          ? filasConSaldo[filasConSaldo.length - 1].saldoDespues
+          : saldoInicialPeriodo;
+
+        // Mostrar más recientes primero en pantalla
+        return {
+          cuenta,
+          esCredito,
+          saldoInicialPeriodo,
+          totalEntradas,
+          totalSalidas,
+          saldoFinalPeriodo,
+          movimientos: [...filasConSaldo].reverse(),
+          movimientosCronologicos: filasConSaldo
+        };
+      };
+
+      const exportarEstadoCuentaCSV = (ec) => {
+        if (!ec) return;
+        const encabezado = `Fecha,Concepto,Categoria,Distribucion,Entrada (+),Salida (-),Saldo\n`;
+        const filas = ec.movimientosCronologicos.map(m => {
+          const conceptoLimpio = `"${(m.concepto || '').replace(/"/g, '""')}"`;
+          const catLimpia = `"${(m.categoria || '').replace(/"/g, '""')}"`;
+          const distLimpia = `"${(m.distribucion || '').replace(/"/g, '""')}"`;
+          const entrada = m.tipo === 'Ingreso' ? m.monto.toFixed(2) : '';
+          const salida = m.tipo === 'Egreso' ? m.monto.toFixed(2) : '';
+          return `${m.fecha},${conceptoLimpio},${catLimpia},${distLimpia},${entrada},${salida},${m.saldoDespues.toFixed(2)}`;
+        }).join('\n');
+
+        const resumenPie = `\nRESUMEN,,,,Total Entradas,Total Salidas,Saldo Final\nSaldo Inicial: ${ec.saldoInicialPeriodo.toFixed(2)},,,,${ec.totalEntradas.toFixed(2)},${ec.totalSalidas.toFixed(2)},${ec.saldoFinalPeriodo.toFixed(2)}`;
+        const csvContent = '\uFEFF' + encabezado + filas + resumenPie;
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const nombreArchivo = ec.cuenta.nombre.replace(/\s+/g, '_');
+        a.download = `Estado_Cuenta_${nombreArchivo}_${hoyStr}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+      };
+
+      const ecActual = calcularEstadoCuenta(cuentaEstadoSel, filtroDesdeEC, filtroHastaEC);
+
       // AGREGAR CAMBIO DE TASA HISTÓRICO POR FECHA
       const handleAgregarHistorialTasa = (e) => {
         e.preventDefault();
@@ -477,11 +577,14 @@
         alert('Tasa actualizada correctamente para la fecha seleccionada.');
       };
 
-      // ACTUALIZAR LÍMITE DE CRÉDITO DE TARJETA DE CRÉDITO
+      // ACTUALIZAR LÍMITE DE CRÉDITO (INLINE)
       const handleActualizarLimiteCredito = (e) => {
-        e.preventDefault();
+        if (e) e.preventDefault();
         const valorNum = parseFloat(nuevoLimiteValor);
-        if (isNaN(valorNum) || valorNum < 0 || !cuentaLimiteEditId) return;
+        if (isNaN(valorNum) || valorNum < 0 || !cuentaLimiteEditId) {
+          alert('Ingresa un monto válido.');
+          return;
+        }
 
         setCuentas(cuentas.map(c => {
           if (c.id === cuentaLimiteEditId) {
@@ -495,7 +598,6 @@
 
         setNuevoLimiteValor('');
         setCuentaLimiteEditId(null);
-        alert('Límite de crédito actualizado correctamente.');
       };
 
       // RESPALDO
@@ -572,7 +674,6 @@
 
       const rangoSemanaActual = obtenerRangoSemana(semanaOffset);
 
-      // ORDENAR POR FECHA DE EJECUCIÓN DEL MOVIMIENTO (DESCENDENTE)
       const transaccionesOrdenadas = [...transacciones].sort((a, b) => {
         if (b.fecha === a.fecha) {
           return b.id - a.id;
@@ -580,7 +681,6 @@
         return b.fecha.localeCompare(a.fecha);
       });
 
-      // HELPER PARA FILTRADO DE BÚSQUEDA GLOBAL
       const terminoBusqueda = busquedaGlobal.trim().toLowerCase();
 
       const coincideBusquedaMovimiento = (t) => {
@@ -611,8 +711,7 @@
 
       const totalGastoSemanal = egresosSemana.reduce((acc, t) => acc + t.monto, 0);
 
-      // CÁLCULO MENSUAL: NÓMINA VS GASTO MENSUAL (PARA EL MES DE LA SEMANA VISUALIZADA)
-      const mesReferenciaStr = rangoSemanaActual.inicio.substring(0, 7); // YYYY-MM
+      const mesReferenciaStr = rangoSemanaActual.inicio.substring(0, 7);
       const mesesNombres = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
       const mesIdx = parseInt(mesReferenciaStr.split('-')[1], 10) - 1;
       const nombreMesReferencia = `${mesesNombres[mesIdx]} ${mesReferenciaStr.split('-')[0]}`;
@@ -628,7 +727,6 @@
       const balanceMensual = ingresoNominaMensual - gastoMensualSinTransferencias;
       const pctGastoMensual = ingresoNominaMensual > 0 ? Math.min(100, (gastoMensualSinTransferencias / ingresoNominaMensual) * 100) : (gastoMensualSinTransferencias > 0 ? 100 : 0);
 
-      // DISTRIBUCIONES SEMANALES
       const distribucionesResumenEgresos = {};
       DISTRIBUCIONES_LISTA.forEach(d => distribucionesResumenEgresos[d] = 0);
 
@@ -660,7 +758,6 @@
         };
       });
 
-      // RENDIMIENTOS ACUMULADOS (MES ACTUAL E HISTÓRICO TOTAL)
       const mesActualHoy = hoyStr.substring(0, 7);
       const esMovimientoRendimiento = (t) => 
         t.tipo === 'Ingreso' && (t.categoria === 'Intereses' || (t.concepto && t.concepto.includes('Rendimiento Diario')));
@@ -804,14 +901,12 @@
       const totalLimiteCredito = cuentasCredito.reduce((acc, c) => acc + c.limiteCredito, 0);
       const totalDisponibleCredito = totalLimiteCredito - totalDeudaCredito;
 
-      // RENDIMIENTO DIARIO ESTIMADO (BASE 360 DÍAS)
       const rendimientoDiarioTotal = cuentasDebito.reduce((acc, c) => {
         const saldoActual = obtenerSaldoCuenta(c.nombre);
         const tasaHoy = obtenerTasaVigente(c, hoyStr);
         return acc + (saldoActual > 0 ? (saldoActual * (tasaHoy / 100 / 360)) : 0);
       }, 0);
 
-      // LISTAS FILTRADAS POR BÚSQUEDA GLOBAL
       const cuentasDebitoFiltradas = cuentasDebito.filter(coincideBusquedaCuenta);
       const cuentasCreditoFiltradas = cuentasCredito.filter(coincideBusquedaCuenta);
       const cuentasTodasFiltradas = cuentas.filter(coincideBusquedaCuenta);
@@ -822,6 +917,136 @@
 
       return (
         <div class="max-w-md mx-auto p-4 pb-24">
+          {/* MODAL DE ESTADO DE CUENTA */}
+          {ecActual && (
+            <div class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-start justify-center p-3 overflow-y-auto">
+              <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-4 my-4 space-y-4 shadow-2xl">
+                <div class="flex justify-between items-start border-b border-slate-800 pb-3">
+                  <div>
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                      Estado de Cuenta • {ecActual.esCredito ? 'Crédito' : 'Débito / Ahorro'}
+                    </span>
+                    <h2 class="text-lg font-extrabold text-white">{ecActual.cuenta.nombre}</h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCuentaEstadoSel(null)}
+                    class="bg-slate-800 hover:bg-slate-700 text-slate-300 w-8 h-8 rounded-full font-bold text-sm flex items-center justify-center">
+                    ✕
+                  </button>
+                </div>
+
+                {/* Filtros de fecha */}
+                <div class="bg-slate-800/70 p-3 rounded-xl space-y-2 border border-slate-800">
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label class="block text-[10px] text-slate-400 mb-1">Desde</label>
+                      <input
+                        type="date"
+                        value={filtroDesdeEC}
+                        onChange={e => setFiltroDesdeEC(e.target.value)}
+                        class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] text-slate-400 mb-1">Hasta</label>
+                      <input
+                        type="date"
+                        value={filtroHastaEC}
+                        onChange={e => setFiltroHastaEC(e.target.value)}
+                        class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-200"
+                      />
+                    </div>
+                  </div>
+                  <div class="flex justify-between items-center pt-1">
+                    <button
+                      type="button"
+                      onClick={() => { setFiltroDesdeEC(''); setFiltroHastaEC(''); }}
+                      class="text-[10px] text-sky-400 hover:underline">
+                      Ver todo el historial
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportarEstadoCuentaCSV(ecActual)}
+                      class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-1.5 rounded-lg text-[11px]">
+                      📥 Descargar CSV
+                    </button>
+                  </div>
+                </div>
+
+                {/* Resumen numérico */}
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                  <div class="bg-slate-800 p-2.5 rounded-xl border border-slate-700/70">
+                    <span class="text-[10px] text-slate-400 block">
+                      {ecActual.esCredito ? 'Deuda Inicial' : 'Saldo Inicial'}
+                    </span>
+                    <span class="text-sm font-bold text-slate-100">
+                      ${ecActual.saldoInicialPeriodo.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div class="bg-slate-800 p-2.5 rounded-xl border border-slate-700/70 text-right">
+                    <span class="text-[10px] text-slate-400 block">
+                      {ecActual.esCredito ? 'Deuda Final' : 'Saldo Final'}
+                    </span>
+                    <span class={`text-sm font-extrabold ${ecActual.esCredito ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      ${ecActual.saldoFinalPeriodo.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div class="bg-slate-800/60 p-2.5 rounded-xl border border-emerald-500/20">
+                    <span class="text-[10px] text-slate-400 block">
+                      {ecActual.esCredito ? 'Abonos / Pagos (+)' : 'Entradas (+)'}
+                    </span>
+                    <span class="text-sm font-bold text-emerald-400">
+                      +${ecActual.totalEntradas.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div class="bg-slate-800/60 p-2.5 rounded-xl border border-rose-500/20 text-right">
+                    <span class="text-[10px] text-slate-400 block">
+                      {ecActual.esCredito ? 'Cargos / Compras (-)' : 'Salidas (-)'}
+                    </span>
+                    <span class="text-sm font-bold text-rose-400">
+                      -${ecActual.totalSalidas.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Detalle de movimientos con saldo corriente */}
+                <div class="space-y-2">
+                  <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                    Movimientos ({ecActual.movimientos.length})
+                  </h3>
+
+                  {ecActual.movimientos.length === 0 ? (
+                    <p class="text-xs text-slate-500 text-center py-6 bg-slate-800/40 rounded-xl">
+                      No hay movimientos registrados para este periodo.
+                    </p>
+                  ) : (
+                    <div class="space-y-2 max-h-96 overflow-y-auto pr-1">
+                      {ecActual.movimientos.map(m => (
+                        <div key={m.id} class="p-2.5 bg-slate-800/80 rounded-xl border border-slate-700/60 text-xs flex justify-between items-start gap-2">
+                          <div class="flex-1 min-w-0">
+                            <div class="font-semibold text-slate-100 truncate">{m.concepto}</div>
+                            <div class="text-[10px] text-slate-400">
+                              <span class="text-sky-400 font-medium">{m.fecha}</span> • {m.categoria}
+                            </div>
+                          </div>
+                          <div class="text-right shrink-0">
+                            <div class={`font-bold ${m.tipo === 'Ingreso' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              {m.tipo === 'Ingreso' ? '+' : '-'}${m.monto.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                            </div>
+                            <div class="text-[10px] text-slate-400">
+                              Saldo: <span class="text-slate-200 font-semibold">${m.saldoDespues.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Header */}
           <div class="flex justify-between items-center mb-4">
             <div>
@@ -841,7 +1066,7 @@
             <button onClick={() => setActiveTab('cuentas')} class={`py-2 rounded-lg transition ${activeTab === 'cuentas' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>Configuración</button>
           </div>
 
-          {/* BUSCADOR GLOBAL DISPONIBLE EN TODAS LAS PANTALLAS */}
+          {/* BUSCADOR GLOBAL */}
           <div class="relative mb-4">
             <input
               type="text"
@@ -859,7 +1084,7 @@
             )}
           </div>
 
-          {/* RESULTADOS RÁPIDOS DE BÚSQUEDA EN CAPTURA */}
+          {/* RESULTADOS RÁPIDOS EN CAPTURA */}
           {activeTab === 'captura' && terminoBusqueda && (
             <div class="bg-slate-800 p-4 rounded-2xl border border-emerald-500/40 space-y-2 mb-4">
               <div class="flex justify-between items-center">
@@ -870,8 +1095,11 @@
                 <div class="space-y-1">
                   <span class="text-[10px] text-slate-400 font-semibold">Cuentas coincidentes:</span>
                   {cuentasTodasFiltradas.map(c => (
-                    <div key={c.id} class="flex justify-between items-center text-xs p-2 bg-slate-900/70 rounded-lg">
-                      <span class="font-bold text-slate-200">{c.nombre} ({c.tipoCuenta})</span>
+                    <div
+                      key={c.id}
+                      onClick={() => abrirEstadoCuenta(c)}
+                      class="flex justify-between items-center text-xs p-2 bg-slate-900/70 rounded-lg cursor-pointer hover:bg-slate-900">
+                      <span class="font-bold text-slate-200">{c.nombre} ({c.tipoCuenta}) <span class="text-[10px] text-sky-400">• Ver estado</span></span>
                       <span class="font-bold text-emerald-400">${obtenerSaldoCuenta(c.nombre).toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
                     </div>
                   ))}
@@ -899,10 +1127,9 @@
             </div>
           )}
 
-          {/* TAB 1 (PANTALLA DE INICIO): CONTROL DE GASTO SEMANAL */}
+          {/* TAB 1: CONTROL DE GASTO SEMANAL */}
           {activeTab === 'semanal' && (
             <div class="space-y-4">
-              {/* Acumulado Mensual: Ingreso Nómina vs Gasto Mensual */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-sky-500/40 shadow-md space-y-2.5">
                 <div class="flex justify-between items-center">
                   <span class="text-[11px] font-bold text-sky-400 uppercase tracking-wider">Acumulado Mensual ({nombreMesReferencia})</span>
@@ -936,7 +1163,6 @@
                 </div>
               </div>
 
-              {/* Navegador de Semanas */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
                 <div class="flex justify-between items-center">
                   <button 
@@ -974,10 +1200,8 @@
                 </div>
               </div>
 
-              {/* Gráfica Circular de Gastos de la Semana */}
               <GraficaCircularGastos datos={listaDistribucionesSemana} />
 
-              {/* Desglose por Distribución con clic para ver lista de gastos */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
                 <div class="flex justify-between items-center">
                   <h3 class="text-xs font-bold text-emerald-400 uppercase tracking-wider">
@@ -1025,7 +1249,6 @@
                 </div>
               </div>
 
-              {/* Detalle de Movimientos Filtrados por Distribución y Búsqueda */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
                 <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">
                   {distribucionSeleccionada ? `Gastos de: ${distribucionSeleccionada}` : 'Todos los Egresos de esta Semana'}
@@ -1141,7 +1364,7 @@
             </form>
           )}
 
-          {/* TAB 3: RESUMEN GENERAL (BASE 360 DÍAS + BÚSQUEDA) */}
+          {/* TAB 3: RESUMEN GENERAL (TOCA CUALQUIER CUENTA PARA VER ESTADO DE CUENTA) */}
           {activeTab === 'resumen' && (
             <div class="space-y-4">
               <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 shadow-md space-y-3">
@@ -1168,7 +1391,6 @@
                   <span class="text-sky-400 font-bold">${totalDisponibleCredito.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
                 </div>
 
-                {/* BLOQUE DE RENDIMIENTOS: DIARIO (360 DÍAS), ACUMULADO DEL MES Y ACUMULADO HISTÓRICO */}
                 <div class="pt-2 border-t border-slate-700/60 space-y-2">
                   <div class="flex justify-between items-center text-xs">
                     <span class="text-slate-400">Rendimiento Estimado/Día (360d):</span>
@@ -1196,9 +1418,12 @@
 
               {/* Cuentas Débito */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-                <h2 class="text-xs font-bold text-emerald-400 uppercase tracking-wider mb-3">
-                  Cuentas de Débito e Inversión {terminoBusqueda && `(${cuentasDebitoFiltradas.length})`}
-                </h2>
+                <div class="flex justify-between items-center mb-3">
+                  <h2 class="text-xs font-bold text-emerald-400 uppercase tracking-wider">
+                    Cuentas de Débito e Inversión {terminoBusqueda && `(${cuentasDebitoFiltradas.length})`}
+                  </h2>
+                  <span class="text-[10px] text-slate-400">Toca para Estado de Cuenta</span>
+                </div>
                 {cuentasDebitoFiltradas.length === 0 ? (
                   <p class="text-xs text-slate-500 text-center py-2">Sin cuentas de débito que coincidan con la búsqueda.</p>
                 ) : (
@@ -1206,14 +1431,19 @@
                     {cuentasDebitoFiltradas.map(c => {
                       const saldoActual = obtenerSaldoCuenta(c.nombre);
                       const tasaActual = obtenerTasaVigente(c, hoyStr);
-                      // RENDIMIENTO DIARIO SOBRE 360 DÍAS
                       const rendDia = tasaActual > 0 ? (saldoActual * (tasaActual / 100 / 360)) : 0;
                       return (
-                        <div key={c.id} class="flex justify-between items-center text-sm p-2 rounded-lg bg-slate-900/60">
+                        <div
+                          key={c.id}
+                          onClick={() => abrirEstadoCuenta(c)}
+                          class="flex justify-between items-center text-sm p-2.5 rounded-lg bg-slate-900/60 hover:bg-slate-900 border border-transparent hover:border-emerald-500/40 cursor-pointer transition">
                           <div>
                             <span class="font-semibold text-slate-200">{c.nombre}</span>
                             {tasaActual > 0 && <span class="text-xs text-emerald-400 ml-2">({tasaActual}%)</span>}
-                            {rendDia > 0 && <div class="text-[10px] text-slate-400">+${rendDia.toFixed(2)}/día</div>}
+                            <div class="text-[10px] text-slate-400">
+                              {rendDia > 0 ? `+$${rendDia.toFixed(2)}/día • ` : ''}
+                              <span class="text-sky-400 font-semibold">📄 Ver estado</span>
+                            </div>
                           </div>
                           <span class="font-bold text-white">${saldoActual.toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
                         </div>
@@ -1226,9 +1456,12 @@
               {/* Cuentas Crédito */}
               {cuentasCredito.length > 0 && (
                 <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-                  <h2 class="text-xs font-bold text-sky-400 uppercase tracking-wider mb-3">
-                    Tarjeta de Crédito {terminoBusqueda && `(${cuentasCreditoFiltradas.length})`}
-                  </h2>
+                  <div class="flex justify-between items-center mb-3">
+                    <h2 class="text-xs font-bold text-sky-400 uppercase tracking-wider">
+                      Tarjeta de Crédito {terminoBusqueda && `(${cuentasCreditoFiltradas.length})`}
+                    </h2>
+                    <span class="text-[10px] text-slate-400">Toca para Estado de Cuenta</span>
+                  </div>
                   {cuentasCreditoFiltradas.length === 0 ? (
                     <p class="text-xs text-slate-500 text-center py-2">Sin tarjetas de crédito que coincidan con la búsqueda.</p>
                   ) : (
@@ -1237,9 +1470,12 @@
                         const deudaActual = obtenerSaldoCuenta(c.nombre);
                         const disponible = c.limiteCredito - deudaActual;
                         return (
-                          <div key={c.id} class="p-3 rounded-xl bg-slate-900/60 space-y-1.5 border border-slate-800">
+                          <div
+                            key={c.id}
+                            onClick={() => abrirEstadoCuenta(c)}
+                            class="p-3 rounded-xl bg-slate-900/60 hover:bg-slate-900 space-y-1.5 border border-slate-800 hover:border-sky-500/40 cursor-pointer transition">
                             <div class="flex justify-between items-center text-sm">
-                              <span class="font-bold text-slate-100">{c.nombre}</span>
+                              <span class="font-bold text-slate-100">{c.nombre} <span class="text-[10px] text-sky-400 font-normal">• 📄 Ver estado</span></span>
                               <span class="text-xs text-slate-400">Límite: ${c.limiteCredito.toLocaleString('es-MX')}</span>
                             </div>
                             <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-800">
@@ -1290,10 +1526,9 @@
             </div>
           )}
 
-          {/* TAB 4: CONFIGURACIÓN (CON EDICIÓN DE LÍMITE DE CRÉDITO Y FILTRO) */}
+          {/* TAB 4: CONFIGURACIÓN */}
           {activeTab === 'cuentas' && (
             <div class="space-y-4">
-              {/* MODAL DE EDICIÓN DE TASA POR FECHA DE INICIO */}
               {cuentaTasaEditId && (
                 <form onSubmit={handleAgregarHistorialTasa} class="bg-slate-800 p-4 rounded-2xl border border-emerald-500/50 space-y-3">
                   <div class="flex justify-between items-center">
@@ -1314,32 +1549,6 @@
                 </form>
               )}
 
-              {/* MODAL DE EDICIÓN DE LÍMITE DE CRÉDITO */}
-              {cuentaLimiteEditId && (
-                <form onSubmit={handleActualizarLimiteCredito} class="bg-slate-800 p-4 rounded-2xl border border-sky-500/50 space-y-3">
-                  <div class="flex justify-between items-center">
-                    <h3 class="text-xs font-bold text-sky-400 uppercase">Modificar Límite de Crédito</h3>
-                    <button type="button" onClick={() => setCuentaLimiteEditId(null)} class="text-slate-400 text-xs">✕ Cancelar</button>
-                  </div>
-                  <div>
-                    <label class="block text-[10px] text-slate-400 mb-1">Nuevo Límite de Crédito ($)</label>
-                    <input 
-                      type="number" 
-                      step="0.01" 
-                      placeholder="Ej. 35000" 
-                      value={nuevoLimiteValor} 
-                      onChange={e => setNuevoLimiteValor(e.target.value)} 
-                      class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 font-bold" 
-                      required 
-                    />
-                  </div>
-                  <button type="submit" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2 rounded-lg text-xs">
-                    Guardar Nuevo Límite de Crédito
-                  </button>
-                </form>
-              )}
-
-              {/* CONFIGURACIÓN DE PRESUPUESTO SEMANAL */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-emerald-500/50 space-y-3">
                 <h3 class="text-xs font-bold text-emerald-400 uppercase">⚙️ Configuración de Presupuesto Semanal</h3>
                 
@@ -1373,7 +1582,6 @@
                 </div>
               </div>
 
-              {/* SECCIÓN RESPALDO */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-sky-500/40 space-y-3">
                 <h3 class="text-xs font-bold text-sky-400 uppercase">📦 Respaldo y Sincronización</h3>
                 <div class="grid grid-cols-2 gap-2">
@@ -1390,7 +1598,6 @@
                 </div>
               </div>
 
-              {/* Formulario Crear Categoría */}
               <form onSubmit={handleAgregarCategoriaNueva} class="bg-slate-800 p-4 rounded-2xl border border-emerald-500/40 space-y-3">
                 <h3 class="text-xs font-bold text-emerald-400 uppercase">+ Crear / Alimentar Nueva Categoría</h3>
                 <div class="grid grid-cols-2 gap-2">
@@ -1404,7 +1611,6 @@
                 </button>
               </form>
 
-              {/* Crear Cuenta */}
               <form onSubmit={handleAgregarCuenta} class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
                 <h3 class="text-xs font-bold text-emerald-400 uppercase">Agregar Nueva Cuenta</h3>
                 <div class="grid grid-cols-2 gap-2">
@@ -1432,7 +1638,7 @@
                 </button>
               </form>
 
-              {/* Lista de Cuentas con Historial de Tasas y Edición de Límite de Crédito */}
+              {/* Lista de Cuentas con Historial de Tasas, Edición Inline de Límite y Botón Estado de Cuenta */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
                 <h3 class="text-xs font-bold text-slate-400 uppercase">
                   Cuentas Registradas {terminoBusqueda && `(${cuentasTodasFiltradas.length})`}
@@ -1446,7 +1652,15 @@
                       <div key={c.id} class="p-3 bg-slate-900/60 rounded-xl space-y-2 border border-slate-800">
                         <div class="flex justify-between items-center text-sm font-bold text-white">
                           <span>{c.nombre} <span class="text-xs font-normal text-slate-400">({c.tipoCuenta})</span></span>
-                          <button onClick={() => handleEliminarCuenta(c.id)} class="text-rose-400 text-xs hover:underline">Eliminar</button>
+                          <div class="flex items-center space-x-3">
+                            <button
+                              type="button"
+                              onClick={() => abrirEstadoCuenta(c)}
+                              class="text-xs text-emerald-400 hover:underline font-semibold">
+                              📄 Estado de Cuenta
+                            </button>
+                            <button type="button" onClick={() => handleEliminarCuenta(c.id)} class="text-rose-400 text-xs hover:underline">Eliminar</button>
+                          </div>
                         </div>
 
                         {c.tipoCuenta === 'Debito' ? (
@@ -1454,6 +1668,7 @@
                             <div class="flex items-center justify-between text-xs text-slate-400">
                               <span>Tasa Vigente Hoy: <strong class="text-emerald-400">{tasaActual}%</strong></span>
                               <button 
+                                type="button"
                                 onClick={() => { setCuentaTasaEditId(c.id); setNuevaTasaValor(tasaActual); }}
                                 class="text-xs text-sky-400 hover:underline font-semibold">
                                 + Cambiar Tasa por Fecha
@@ -1473,13 +1688,49 @@
                             )}
                           </div>
                         ) : (
-                          <div class="flex items-center justify-between text-xs text-slate-400 pt-1 border-t border-slate-800">
-                            <span>Límite de Crédito: <strong class="text-sky-400">${c.limiteCredito.toLocaleString('es-MX')}</strong></span>
-                            <button
-                              onClick={() => { setCuentaLimiteEditId(c.id); setNuevoLimiteValor(c.limiteCredito); }}
-                              class="text-xs text-sky-400 hover:underline font-semibold">
-                              ✎ Editar Límite
-                            </button>
+                          <div class="pt-1 border-t border-slate-800 space-y-2">
+                            {cuentaLimiteEditId === c.id ? (
+                              <div class="bg-slate-950/80 p-2.5 rounded-lg border border-sky-500/50 space-y-2">
+                                <label class="block text-[10px] text-sky-400 font-bold uppercase">
+                                  Nuevo Límite de Crédito para {c.nombre} ($):
+                                </label>
+                                <div class="flex gap-2">
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    value={nuevoLimiteValor}
+                                    onChange={e => setNuevoLimiteValor(e.target.value)}
+                                    class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-bold focus:outline-none focus:border-sky-500"
+                                    autoFocus
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={handleActualizarLimiteCredito}
+                                    class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs shrink-0">
+                                    Guardar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCuentaLimiteEditId(null)}
+                                    class="bg-slate-700 hover:bg-slate-600 text-slate-300 font-bold px-2.5 py-1.5 rounded-lg text-xs shrink-0">
+                                    ✕
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div class="flex items-center justify-between text-xs text-slate-400">
+                                <span>Límite de Crédito: <strong class="text-sky-400">${c.limiteCredito.toLocaleString('es-MX')}</strong></span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCuentaLimiteEditId(c.id);
+                                    setNuevoLimiteValor(c.limiteCredito.toString());
+                                  }}
+                                  class="text-xs text-sky-400 hover:underline font-semibold">
+                                  ✎ Editar Límite
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
