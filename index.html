@@ -394,7 +394,7 @@
 
         // 2. Iterar día por día desde la fecha afectada hasta hoy
         let fechaIter = inicio;
-        while (fechaIter <= hoy) {
+        while (fechaIter < hoy) {
           listaCuentasBase
             .filter(c => c.tipoCuenta === 'Debito')
             .forEach(c => {
