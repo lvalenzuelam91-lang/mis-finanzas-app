@@ -24,6 +24,17 @@
       return `${year}-${month}-${day}`;
     };
 
+    // Sumar días a una fecha YYYY-MM-DD sin desfase UTC
+    const sumarDiasLocal = (fechaStr, dias) => {
+      const [y, m, d] = fechaStr.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      dt.setDate(dt.getDate() + dias);
+      const year = dt.getFullYear();
+      const month = String(dt.getMonth() + 1).padStart(2, '0');
+      const day = String(dt.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+
     const CATALOGO_CATEGORIAS_DEFAULT = [
       {"categoria": "Renta", "distribucion": "Vivienda"},
       {"categoria": "Hipoteca", "distribucion": "Vivienda"},
@@ -242,7 +253,7 @@
       });
 
       const [ultimaCapitalizacion, setUltimaCapitalizacion] = useState(() => {
-        return localStorage.getItem('finanzas_ultima_cap') || '2026-11-04';
+        return localStorage.getItem('finanzas_ultima_cap') || getFechaLocalHoy();
       });
 
       const hoyStr = getFechaLocalHoy();
@@ -365,88 +376,77 @@
         }
       };
 
-      // MOTOR DE CAPITALIZACIÓN DIARIA (BASE 360 DÍAS)
-      const ejecutarCapitalizacionHasta = (fechaObjetivoStr) => {
+      // NUEVO MOTOR: Recalcula rendimientos diarios (Base 360 días) desde una fecha inicial hasta hoy
+      const recalcularRendimientosDesde = (fechaDesdeStr, listaTransaccionesBase = transacciones, listaCuentasBase = cuentas) => {
         const hoy = getFechaLocalHoy();
-        const targetStr = fechaObjetivoStr > hoy ? hoy : fechaObjetivoStr;
+        const inicio = fechaDesdeStr > hoy ? hoy : fechaDesdeStr;
 
-        const parseDate = (s) => {
-          const parts = s.split('-');
-          return new Date(parts[0], parts[1] - 1, parts[2]);
-        };
+        // 1. Conservar todos los movimientos excepto los rendimientos automáticos >= inicio
+        const movsSinRendDesde = listaTransaccionesBase.filter(t => {
+          const esRendAuto = t.concepto && t.concepto.includes('Rendimiento Diario');
+          if (esRendAuto && t.fecha >= inicio) return false;
+          return true;
+        });
 
-        const fechaUltima = parseDate(ultimaCapitalizacion);
-        const fechaTarget = parseDate(targetStr);
-        const diffDias = Math.round((fechaTarget - fechaUltima) / (1000 * 60 * 60 * 24));
-
-        if (diffDias <= 0) {
-          setUltimaCapitalizacion(targetStr);
-          return { abonados: 0, mensaje: 'Los rendimientos de hoy ya están al día.' };
-        }
-
+        let movsAcumulados = [...movsSinRendDesde];
         let timestamp = Date.now();
-        let movsAcumulados = [...transacciones];
         let contAbonos = 0;
 
-        for (let i = 1; i <= diffDias; i++) {
-          const currDate = new Date(fechaUltima);
-          currDate.setDate(currDate.getDate() + i);
+        // 2. Iterar día por día desde la fecha afectada hasta hoy
+        let fechaIter = inicio;
+        while (fechaIter <= hoy) {
+          listaCuentasBase
+            .filter(c => c.tipoCuenta === 'Debito')
+            .forEach(c => {
+              const tasaVigente = obtenerTasaVigente(c, fechaIter);
+              if (tasaVigente <= 0) return;
 
-          const year = currDate.getFullYear();
-          const month = String(currDate.getMonth() + 1).padStart(2, '0');
-          const day = String(currDate.getDate()).padStart(2, '0');
-          const fechaStr = `${year}-${month}-${day}`;
+              const movsCuenta = movsAcumulados.filter(t => t.cuenta === c.nombre && t.fecha <= fechaIter);
+              const ing = movsCuenta.filter(t => t.tipo === 'Ingreso').reduce((a, b) => a + b.monto, 0);
+              const egr = movsCuenta.filter(t => t.tipo === 'Egreso').reduce((a, b) => a + b.monto, 0);
+              const saldoBase = c.saldoInicial + ing - egr;
 
-          if (fechaStr > hoy) break;
-
-          cuentas.filter(c => c.tipoCuenta === 'Debito').forEach(c => {
-            const tasaVigente = obtenerTasaVigente(c, fechaStr);
-            if (tasaVigente <= 0) return;
-
-            const existe = movsAcumulados.some(t => t.cuenta === c.nombre && t.fecha === fechaStr && t.concepto.includes('Rendimiento Diario'));
-            if (existe) return;
-
-            const movsCuenta = movsAcumulados.filter(t => t.cuenta === c.nombre && t.fecha <= fechaStr);
-            const ing = movsCuenta.filter(t => t.tipo === 'Ingreso').reduce((a, b) => a + b.monto, 0);
-            const egr = movsCuenta.filter(t => t.tipo === 'Egreso').reduce((a, b) => a + b.monto, 0);
-            const saldoBase = c.saldoInicial + ing - egr;
-
-            if (saldoBase > 0) {
-              const rendimiento = parseFloat((saldoBase * (tasaVigente / 100 / 360)).toFixed(2));
-              if (rendimiento > 0) {
-                const nuevoMov = {
-                  id: timestamp++,
-                  fecha: fechaStr,
-                  concepto: `Rendimiento Diario (${tasaVigente}%)`,
-                  monto: rendimiento,
-                  tipo: 'Ingreso',
-                  cuenta: c.nombre,
-                  categoria: 'Intereses',
-                  distribucion: 'Ahorro e inversión'
-                };
-                movsAcumulados.push(nuevoMov);
-                contAbonos++;
+              if (saldoBase > 0) {
+                const rendimiento = parseFloat((saldoBase * (tasaVigente / 100 / 360)).toFixed(2));
+                if (rendimiento > 0) {
+                  movsAcumulados.push({
+                    id: timestamp++,
+                    fecha: fechaIter,
+                    concepto: `Rendimiento Diario (${tasaVigente}%)`,
+                    monto: rendimiento,
+                    tipo: 'Ingreso',
+                    cuenta: c.nombre,
+                    categoria: 'Intereses',
+                    distribucion: 'Ahorro e inversión'
+                  });
+                  contAbonos++;
+                }
               }
-            }
-          });
+            });
+
+          fechaIter = sumarDiasLocal(fechaIter, 1);
         }
 
-        if (contAbonos > 0) {
-          setTransacciones(movsAcumulados);
-          setUltimaCapitalizacion(targetStr);
-          return { abonados: contAbonos, mensaje: `¡Se abonaron ${contAbonos} rendimientos correctamente (Base 360 días)!` };
-        }
-
-        setUltimaCapitalizacion(targetStr);
-        return { abonados: 0, mensaje: 'Los rendimientos de hoy ya están al día.' };
+        setTransacciones(movsAcumulados);
+        setUltimaCapitalizacion(hoy);
+        return {
+          abonados: contAbonos,
+          mensaje: `¡Saldos y rendimientos recalculados desde ${inicio}! (${contAbonos} registros procesados en base 360 días)`
+        };
       };
 
+      // Capitalización automática al abrir la app si ya pasó un nuevo día
       useEffect(() => {
-        ejecutarCapitalizacionHasta(hoyStr);
+        if (ultimaCapitalizacion < hoyStr) {
+          recalcularRendimientosDesde(sumarDiasLocal(ultimaCapitalizacion, 1), transacciones, cuentas);
+        }
       }, []);
 
       const handleBotonCapitalizar = () => {
-        const res = ejecutarCapitalizacionHasta(hoyStr);
+        const fechas = transacciones.map(t => t.fecha).sort();
+        const primerDiaMes = `${hoyStr.substring(0, 7)}-01`;
+        const fechaInicio = fechas.length > 0 && fechas[0] < primerDiaMes ? fechas[0] : (fechas[0] || hoyStr);
+        const res = recalcularRendimientosDesde(fechaInicio, transacciones, cuentas);
         alert(res.mensaje);
       };
 
@@ -512,7 +512,6 @@
           ? filasConSaldo[filasConSaldo.length - 1].saldoDespues
           : saldoInicialPeriodo;
 
-        // Mostrar más recientes primero en pantalla
         return {
           cuenta,
           esCredito,
@@ -551,13 +550,13 @@
 
       const ecActual = calcularEstadoCuenta(cuentaEstadoSel, filtroDesdeEC, filtroHastaEC);
 
-      // AGREGAR CAMBIO DE TASA HISTÓRICO POR FECHA
+      // AGREGAR CAMBIO DE TASA HISTÓRICO POR FECHA Y RECALCULAR DESDE ESA FECHA
       const handleAgregarHistorialTasa = (e) => {
         e.preventDefault();
         const valorNum = parseFloat(nuevaTasaValor);
         if (isNaN(valorNum) || !nuevaTasaFecha || !cuentaTasaEditId) return;
 
-        setCuentas(cuentas.map(c => {
+        const nuevasCuentas = cuentas.map(c => {
           if (c.id === cuentaTasaEditId) {
             const historialActual = c.historialTasas || [];
             const filtrado = historialActual.filter(h => h.fechaInicio !== nuevaTasaFecha);
@@ -570,11 +569,14 @@
             };
           }
           return c;
-        }));
+        });
+
+        setCuentas(nuevasCuentas);
+        recalcularRendimientosDesde(nuevaTasaFecha, transacciones, nuevasCuentas);
 
         setNuevaTasaValor('');
         setCuentaTasaEditId(null);
-        alert('Tasa actualizada correctamente para la fecha seleccionada.');
+        alert('Tasa actualizada y rendimientos recalculados desde esa fecha.');
       };
 
       // ACTUALIZAR LÍMITE DE CRÉDITO (INLINE)
@@ -770,13 +772,14 @@
         .filter(t => esMovimientoRendimiento(t))
         .reduce((acc, t) => acc + t.monto, 0);
 
-      // ACCIONES
+      // ACCIONES (CON RECÁLCULO AUTOMÁTICO RETROACTIVO)
       const handleAgregarMovimiento = (e) => {
         e.preventDefault();
         const numMonto = parseFloat(monto);
         if (!numMonto || isNaN(numMonto)) return;
 
         const fechaFinal = fechaCaptura || hoyStr;
+        let nuevasTransacciones = [];
 
         if (tipoMov === 'Traspaso') {
           if (cuentaSel === cuentaDestinoSel) {
@@ -808,7 +811,7 @@
             distribucion: 'Movimiento'
           };
 
-          setTransacciones([...transacciones, movEgreso, movIngreso]);
+          nuevasTransacciones = [...transacciones, movEgreso, movIngreso];
         } else {
           if (!concepto) return;
           const distribucionAsignada = obtenerDistribucionDeCategoria(categoriaSel);
@@ -823,7 +826,13 @@
             categoria: categoriaSel,
             distribucion: distribucionAsignada
           };
-          setTransacciones([...transacciones, nuevo]);
+          nuevasTransacciones = [...transacciones, nuevo];
+        }
+
+        if (fechaFinal <= hoyStr) {
+          recalcularRendimientosDesde(fechaFinal, nuevasTransacciones, cuentas);
+        } else {
+          setTransacciones(nuevasTransacciones);
         }
 
         setMonto('');
@@ -832,8 +841,15 @@
       };
 
       const handleEliminarMovimiento = (id) => {
+        const movAEliminar = transacciones.find(t => t.id === id);
+        if (!movAEliminar) return;
         if (confirm('¿Deseas eliminar este registro?')) {
-          setTransacciones(transacciones.filter(t => t.id !== id));
+          const filtradas = transacciones.filter(t => t.id !== id);
+          if (movAEliminar.fecha <= hoyStr) {
+            recalcularRendimientosDesde(movAEliminar.fecha, filtradas, cuentas);
+          } else {
+            setTransacciones(filtradas);
+          }
         }
       };
 
@@ -866,10 +882,11 @@
           saldoInicial: parseFloat(nuevaCuentaSaldo) || 0,
           tasa: nuevaCuentaTipo === 'Debito' ? tasaVal : 0,
           limiteCredito: nuevaCuentaTipo === 'Credito' ? (parseFloat(nuevaCuentaLimite) || 0) : 0,
-          historialTasas: nuevaCuentaTipo === 'Debito' && tasaVal > 0 ? [{ fechaInicio: hoyStr, tasa: tasaVal }] : []
+          historialTasas: nuevaCuentaTipo === 'Debito' && tasaVal > 0 ? [{ fechaInicio: '2026-01-01', tasa: tasaVal }] : []
         };
 
-        setCuentas([...cuentas, nueva]);
+        const nuevasCuentas = [...cuentas, nueva];
+        setCuentas(nuevasCuentas);
         setNuevaCuentaNombre('');
         setNuevaCuentaSaldo('');
         setNuevaCuentaTasa('');
@@ -936,7 +953,6 @@
                   </button>
                 </div>
 
-                {/* Filtros de fecha */}
                 <div class="bg-slate-800/70 p-3 rounded-xl space-y-2 border border-slate-800">
                   <div class="grid grid-cols-2 gap-2">
                     <div>
@@ -974,7 +990,6 @@
                   </div>
                 </div>
 
-                {/* Resumen numérico */}
                 <div class="grid grid-cols-2 gap-2 text-xs">
                   <div class="bg-slate-800 p-2.5 rounded-xl border border-slate-700/70">
                     <span class="text-[10px] text-slate-400 block">
@@ -1010,7 +1025,6 @@
                   </div>
                 </div>
 
-                {/* Detalle de movimientos con saldo corriente */}
                 <div class="space-y-2">
                   <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">
                     Movimientos ({ecActual.movimientos.length})
@@ -1364,7 +1378,7 @@
             </form>
           )}
 
-          {/* TAB 3: RESUMEN GENERAL (TOCA CUALQUIER CUENTA PARA VER ESTADO DE CUENTA) */}
+          {/* TAB 3: RESUMEN GENERAL */}
           {activeTab === 'resumen' && (
             <div class="space-y-4">
               <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 shadow-md space-y-3">
@@ -1412,7 +1426,7 @@
                 <button 
                   onClick={handleBotonCapitalizar}
                   class="w-full mt-2 bg-slate-700 hover:bg-slate-600 border border-emerald-500/30 text-emerald-300 font-bold py-2 rounded-xl text-xs flex justify-center items-center gap-1 transition">
-                  ⚡ Capitalizar Rendimientos de Hoy
+                  ⚡ Capitalizar / Recalcular Rendimientos
                 </button>
               </div>
 
@@ -1638,7 +1652,6 @@
                 </button>
               </form>
 
-              {/* Lista de Cuentas con Historial de Tasas, Edición Inline de Límite y Botón Estado de Cuenta */}
               <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
                 <h3 class="text-xs font-bold text-slate-400 uppercase">
                   Cuentas Registradas {terminoBusqueda && `(${cuentasTodasFiltradas.length})`}
